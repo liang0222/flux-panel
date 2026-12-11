@@ -145,11 +145,11 @@ get_config_params() {
     echo "请输入配置参数："
 
     if [[ -z "$SERVER_ADDR" ]]; then
-      read -p "服务器地址: " SERVER_ADDR
+      read -r -p "服务器地址: " SERVER_ADDR || return 1
     fi
 
     if [[ -z "$SECRET" ]]; then
-      read -rs -p "密钥: " SECRET
+      read -rs -p "密钥: " SECRET || return 1
       echo
     fi
 
@@ -169,8 +169,8 @@ get_config_params() {
     echo "❌ 请输入 IP:端口、[IPv6]:端口或 HTTPS 面板地址。"
     exit 1
   fi
-  if ! [[ "$SECRET" =~ ^[A-Za-z0-9_-]+$ ]]; then
-    echo "❌ 节点密钥格式无效。"
+  if [[ -z $SECRET || ${#SECRET} -gt 256 || $SECRET =~ [[:cntrl:]] ]]; then
+    echo "❌ 节点密钥缺失、过长或包含控制字符。" >&2
     exit 1
   fi
 }
