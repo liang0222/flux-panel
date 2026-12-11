@@ -31,7 +31,6 @@ class FlowControllerJsonTest {
         controller.nodeService = mock(NodeService.class);
         controller.checkGostConfigAsync = mock(CheckGostConfigAsync.class);
         when(controller.nodeService.getOne(any())).thenReturn(node);
-        when(controller.nodeService.existsBySecret(SECRET)).thenReturn(true);
     }
 
     @ParameterizedTest

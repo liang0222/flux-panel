@@ -8,6 +8,7 @@ import com.admin.common.utils.GostUtil;
 import com.admin.common.utils.RealtimeFlowTracker;
 import com.admin.entity.*;
 import com.admin.service.ChainTunnelService;
+import com.admin.service.ForwardPortService;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
@@ -43,6 +44,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -97,6 +99,9 @@ public class FlowController extends BaseController {
     @Resource
     @Lazy
     ChainTunnelService chainTunnelService;
+
+    @Resource
+    ForwardPortService forwardPortService;
 
     @Resource
     RealtimeFlowTracker realtimeFlowTracker;
@@ -214,13 +219,9 @@ public class FlowController extends BaseController {
     public ResponseEntity<String> uploadFlowData(String rawData, String secret, String batchId) {
         final BatchContext batch;
         try {
-            // 无批次 ID 的旧节点沿用原鉴权与 ACK。新协议由验证后的节点主键确定去重范围。
-            Node node = batchId == null ? null : nodeService.getOne(new QueryWrapper<Node>()
+            Node node = nodeService.getOne(new QueryWrapper<Node>()
                     .select("id").eq("secret", secret));
-            if (batchId == null && !isValidNode(secret)) {
-                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("invalid flow node");
-            }
-            if (batchId != null && node == null) {
+            if (node == null) {
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("invalid flow node");
             }
             if (batchId != null && !BATCH_ID_PATTERN.matcher(batchId).matches()) {
@@ -228,13 +229,13 @@ public class FlowController extends BaseController {
             }
 
             List<FlowEvent> rows = parseFlowRows(rawData, secret);
-            if (node == null && rows.isEmpty()) {
+            if (batchId == null && rows.isEmpty()) {
                 return ResponseEntity.ok(SUCCESS_RESPONSE);
             }
-            String payloadHash = node == null ? null : fingerprint(rows);
+            String payloadHash = batchId == null ? null : fingerprint(rows);
             batch = flowTransaction.execute(status -> {
                 // SQLite 先取得写入资格再读计费配置，避免将已过期的读快照升级为写事务。
-                if (node == null) {
+                if (batchId == null) {
                     jdbcTemplate.update("UPDATE flow_report_batch SET received_at = received_at WHERE 0");
                 } else if (!registerBatch(node.getId(), batchId, payloadHash)) {
                     return null;
@@ -242,7 +243,7 @@ public class FlowController extends BaseController {
 
                 BatchContext context = new BatchContext();
                 for (FlowEvent row : rows) {
-                    collectFlowData(row, context);
+                    collectFlowData(row, node.getId(), context);
                 }
                 flushFlows(context);
                 checkLimits(context);
@@ -392,27 +393,48 @@ public class FlowController extends BaseController {
     }
 
     /** 同批次内复用查询，按既有计费顺序换算后聚合各维度增量。 */
-    private void collectFlowData(FlowEvent row, BatchContext batch) {
-        long in = row.inDelta;
-        long out = row.outDelta;
+    private void collectFlowData(FlowEvent row, long nodeId, BatchContext batch) {
         Forward forward = resolveForward(batch, row.forwardId);
-        if (forward != null) {
-            Tunnel tunnel = forward.getTunnelId() == null ? null : resolveTunnel(batch, forward.getTunnelId());
-            if (tunnel == null || tunnel.getTrafficRatio() == null || tunnel.getTrafficRatio().signum() < 0
-                    || !(Objects.equals(tunnel.getFlow(), 1) || Objects.equals(tunnel.getFlow(), 2))) {
-                // 转发存在但计费配置不完整时，不猜测倍率。已删除的转发仍按原值记用户账。
-                throw new FlowBillingUnavailable();
-            }
-            try {
-                in = billedBytes(in, tunnel.getTrafficRatio(), tunnel.getFlow());
-                out = billedBytes(out, tunnel.getTrafficRatio(), tunnel.getFlow());
-            } catch (ArithmeticException e) {
-                throw new FlowCounterOverflow();
-            }
+        if (forward == null || !Objects.equals(forward.getUserId(), Integer.valueOf(row.userId))
+                || !batch.assignedForwards.computeIfAbsent(row.forwardId, id -> forwardPortService.count(
+                        new QueryWrapper<ForwardPort>().eq("forward_id", id).eq("node_id", nodeId)) > 0)
+                || !matchesOwnerPermission(row, forward, batch)) {
+            // Acknowledge stale rows so an agent can drain its pending batches after configuration changes.
+            return;
+        }
+
+        Tunnel tunnel = forward.getTunnelId() == null ? null : resolveTunnel(batch, forward.getTunnelId());
+        if (tunnel == null || tunnel.getTrafficRatio() == null || tunnel.getTrafficRatio().signum() < 0
+                || !(Objects.equals(tunnel.getFlow(), 1) || Objects.equals(tunnel.getFlow(), 2))) {
+            throw new FlowBillingUnavailable();
+        }
+
+        long in;
+        long out;
+        try {
+            in = billedBytes(row.inDelta, tunnel.getTrafficRatio(), tunnel.getFlow());
+            out = billedBytes(row.outDelta, tunnel.getTrafficRatio(), tunnel.getFlow());
+        } catch (ArithmeticException e) {
+            throw new FlowCounterOverflow();
         }
 
         accumulate(batch, row.forwardId, row.userId, row.userTunnelId, in, out);
         batch.events.add(new FlowEvent(row.forwardId, row.userId, row.userTunnelId, row.name, in, out));
+    }
+
+    private boolean matchesOwnerPermission(FlowEvent row, Forward forward, BatchContext batch) {
+        Optional<User> owner = batch.owners.computeIfAbsent(row.userId, id -> Optional.ofNullable(userService.getById(id)));
+        if (owner.isEmpty()) {
+            return false;
+        }
+        if (DEFAULT_USER_TUNNEL_ID.equals(row.userTunnelId)) {
+            return Objects.equals(owner.get().getRoleId(), 0);
+        }
+        return batch.permissions.computeIfAbsent(row.userTunnelId,
+                        id -> Optional.ofNullable(userTunnelService.getById(id)))
+                .filter(permission -> Objects.equals(permission.getUserId(), forward.getUserId())
+                        && Objects.equals(permission.getTunnelId(), forward.getTunnelId()))
+                .isPresent();
     }
 
     private static long parseByteCount(Object value) {
@@ -611,6 +633,9 @@ public class FlowController extends BaseController {
     private static class BatchContext {
         final Map<String, Forward> forwards = new HashMap<>();
         final Set<String> missingForwards = new HashSet<>();
+        final Map<String, Boolean> assignedForwards = new HashMap<>();
+        final Map<String, Optional<User>> owners = new HashMap<>();
+        final Map<String, Optional<UserTunnel>> permissions = new HashMap<>();
         final Map<Integer, Tunnel> tunnels = new HashMap<>();
         final Set<Integer> missingTunnels = new HashSet<>();
         final Map<String, long[]> forwardDeltas = new LinkedHashMap<>();
@@ -679,11 +704,6 @@ public class FlowController extends BaseController {
             // 暂停只改状态，避免把其他批次刚提交的计数覆盖为查询时的旧值。
             forwardService.update(null, new UpdateWrapper<Forward>().eq("id", forward.getId()).set("status", 0));
         }
-    }
-
-    private boolean isValidNode(String secret) {
-        // 优化：只需要判断存在性，用 LIMIT 1 命中即返回，替代 count(*) 的整表匹配计数
-        return nodeService.existsBySecret(secret);
     }
 
     private String[] parseServiceName(String serviceName) {

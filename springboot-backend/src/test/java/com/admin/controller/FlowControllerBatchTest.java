@@ -2,10 +2,12 @@ package com.admin.controller;
 
 import com.admin.common.utils.RealtimeFlowTracker;
 import com.admin.entity.Forward;
+import com.admin.entity.Node;
 import com.admin.entity.Tunnel;
 import com.admin.entity.User;
 import com.admin.entity.UserTunnel;
 import com.admin.service.ChainTunnelService;
+import com.admin.service.ForwardPortService;
 import com.admin.service.ForwardService;
 import com.admin.service.NodeService;
 import com.admin.service.TunnelService;
@@ -100,7 +102,11 @@ class FlowControllerBatchTest {
         when(controller.flowTransaction.execute(any())).thenAnswer(invocation ->
                 invocation.<TransactionCallback<?>>getArgument(0).doInTransaction(new SimpleTransactionStatus()));
 
-        when(nodeService.existsBySecret(SECRET)).thenReturn(true);
+        Node node = new Node();
+        node.setId(11L);
+        when(nodeService.getOne(any())).thenReturn(node);
+        controller.forwardPortService = mock(ForwardPortService.class);
+        when(controller.forwardPortService.count(any())).thenReturn(1L);
     }
 
     private static Tunnel tunnel(int flow, String ratio) {
@@ -114,6 +120,7 @@ class FlowControllerBatchTest {
     private static Forward forward(long id, int tunnelId, String userName) {
         Forward forward = new Forward();
         forward.setId(id);
+        forward.setUserId(2);
         forward.setTunnelId(tunnelId);
         forward.setUserName(userName);
         return forward;
@@ -237,8 +244,8 @@ class FlowControllerBatchTest {
         controller.uploadFlowData(bodyWithFlowEach(0, 100, "77_2_5", "77_2_5", "77_2_5"), SECRET);
 
         verify(forwardService, times(1)).getById("77");
-        // 转发不存在时用户/隧道维度仍然记账（与原实现一致）
-        verify(userService, times(1)).update(any(), any());
+        verify(userService, never()).update(any(), any());
+        verify(userTunnelService, never()).update(any(), any());
     }
 
     @Test
@@ -310,9 +317,14 @@ class FlowControllerBatchTest {
     @Test
     @DisplayName("管理员转发（userTunnelId=0）不做限额检查")
     void skipsLimitCheckForAdminForward() {
-        when(forwardService.getById(anyString())).thenReturn(forward(1L, 9, "admin"));
+        Forward forward = forward(1L, 9, "admin");
+        forward.setUserId(1);
+        User admin = user(0, 0, 0);
+        admin.setId(1L);
+        admin.setRoleId(0);
+        when(forwardService.getById(anyString())).thenReturn(forward);
         when(tunnelService.getById(9)).thenReturn(tunnel(1, "1"));
-        when(userService.getById(anyString())).thenReturn(user(0, 0, 0));
+        when(userService.getById("1")).thenReturn(admin);
 
         controller.uploadFlowData(bodyWithFlow("1_1_0", 0, 500), SECRET);
 
@@ -323,7 +335,7 @@ class FlowControllerBatchTest {
     @Test
     @DisplayName("密钥不存在时拒绝上报")
     void rejectsUnknownSecret() {
-        when(nodeService.existsBySecret(anyString())).thenReturn(false);
+        when(nodeService.getOne(any())).thenReturn(null);
 
         var result = controller.uploadFlowData(body("1_2_5"), "bad-secret", null);
 

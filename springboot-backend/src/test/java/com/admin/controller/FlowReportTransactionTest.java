@@ -65,6 +65,7 @@ class FlowReportTransactionTest {
     @BeforeEach
     void seed() {
         jdbc.update("DELETE FROM flow_report_batch");
+        jdbc.update("DELETE FROM forward_port");
         jdbc.update("DELETE FROM forward");
         jdbc.update("DELETE FROM user_tunnel");
         jdbc.update("DELETE FROM user");
@@ -90,6 +91,7 @@ class FlowReportTransactionTest {
                 INSERT INTO forward (id, user_id, user_name, name, tunnel_id, remote_addr, created_time, updated_time, status)
                 VALUES (101, 102, 'tester', 'forward', 104, '127.0.0.1:9002', 0, 0, 1)
                 """);
+        jdbc.update("INSERT INTO forward_port (forward_id, node_id, port) VALUES (101, 11, 9002)");
     }
 
     @Test
@@ -108,9 +110,40 @@ class FlowReportTransactionTest {
         assertEquals(1, receiptCount());
         verify(tracker, times(1)).record(101L, 102, "tester", 32L, 12L);
 
+        jdbc.update("INSERT INTO forward_port (forward_id, node_id, port) VALUES (101, 12, 9002)");
         expectAck(upload(NODE_B, BATCH, BODY));
         assertCounters(76, 28);
         assertEquals(2, receiptCount());
+    }
+
+    @Test
+    void acknowledgesUnassignedNodeWithoutUpdatingAccounting() throws Exception {
+        expectAck(upload(NODE_B, BATCH, BODY));
+        expectAck(upload(NODE_B, null, BODY));
+        assertCounters(0, 0);
+        assertEquals(1, receiptCount());
+        verifyNoInteractions(tracker);
+    }
+
+    @Test
+    void accountsOnlyMatchingRowsInMixedBatch() throws Exception {
+        jdbc.update("""
+                INSERT INTO user_tunnel (id, user_id, tunnel_id, num, flow, flow_reset_time, exp_time, status)
+                VALUES (105, 999, 104, 0, 100, 1, ?, 1), (106, 102, 999, 0, 100, 1, ?, 1)
+                """, Long.MAX_VALUE, Long.MAX_VALUE);
+        String mixed = """
+                [{"n":"101_102_103_tcp","d":11,"u":4},
+                 {"n":"999_102_103","d":30}, {"n":"101_999_103","d":30},
+                 {"n":"101_102_109","d":30}, {"n":"101_102_0","d":30},
+                 {"n":"101_102_105","d":30}, {"n":"101_102_106","d":30}]
+                """;
+        expectAck(upload(NODE_A, BATCH, mixed));
+        expectAck(upload(NODE_A, BATCH, mixed));
+        assertCounters(32, 12);
+        assertDirectionCounters("user_tunnel", 105, 0, 0);
+        assertDirectionCounters("user_tunnel", 106, 0, 0);
+        assertEquals(1, receiptCount());
+        verify(tracker, times(1)).record(101L, 102, "tester", 32L, 12L);
     }
 
     @Test
