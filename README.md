@@ -39,29 +39,31 @@
 
 ## 部署流程
 
-面板镜像和 Linux 节点均使用 `2.0.7-beta-r4`，支持 `amd64` 和 `arm64`。已有部署请先备份配置和 SQLite，再升级面板并验证健康状态，最后分批升级节点。
+面板镜像和 Linux 节点均使用 `2.0.7-beta-r5`，支持 `amd64` 和 `arm64`。已有部署请先备份配置和 SQLite，再升级面板并验证健康状态，最后分批升级节点。
 
 ### 面板端
 
 首次安装请在准备存放部署配置的空目录执行。升级时请在原 `docker-compose.yml` 和 `.env` 所在目录执行，并选择「更新」。
 
+在 Debian 或 Ubuntu 上以 root 运行，脚本会安装缺少的 Docker、Python 3 和 OpenSSL。系统 Compose 缺失或功能不足时，脚本会下载并校验本次操作所需的 Compose。
+
 ```bash
-curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r4/panel_install.sh -o panel_install.sh && bash panel_install.sh
+curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r5/panel_install.sh -o panel_install.sh && bash panel_install.sh
 ```
 
 - 默认通过本机 `http://127.0.0.1:6366` 访问面板。先通过本机或 SSH 转发完成首次登录并修改初始密码，再按需配置 HTTPS 反向代理。
 - 后端默认绑定 `127.0.0.1:6365`。独立节点需要从可信内网或 VPN 访问后端，按需调整监听地址和防火墙来源。当前节点安装器使用 HTTP 检查并接入后端。
-- 面板镜像为 `docker.io/ahmadplayz721/flux-panel-backend:2.0.7-beta-r4` 和 `docker.io/ahmadplayz721/flux-panel-frontend:2.0.7-beta-r4`。手动 Compose 安装、IPv6、备份和回滚见[部署指南](deploy/README.md)。
+- 面板镜像为 `docker.io/ahmadplayz721/flux-panel-backend:2.0.7-beta-r5` 和 `docker.io/ahmadplayz721/flux-panel-frontend:2.0.7-beta-r5`。手动 Compose 安装、IPv6、备份和回滚见[部署指南](deploy/README.md)。
 
 ### 节点端
 
 在节点服务器执行以下命令，按提示填写节点可达的后端 `主机:端口` 和「节点监控 → 添加节点」生成的节点密钥。面板中复制的节点安装命令也指向同一版本。
 
 ```bash
-curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r4/install.sh -o install.sh && bash install.sh
+curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r5/install.sh -o install.sh && bash install.sh
 ```
 
-安装器按架构下载 [GitHub Release](https://github.com/liang0222/flux-panel/releases/tag/2.0.7-beta-r4) 资产并校验固定 SHA-256。已有节点可用同一命令升级，安装器保留现有配置。
+安装器按架构下载 [GitHub Release](https://github.com/liang0222/flux-panel/releases/tag/2.0.7-beta-r5) 资产并校验固定 SHA-256。已有节点可用同一命令升级，安装器保留现有配置。
 
 节点连不上时，可从节点服务器访问 `http://<面板后端地址>:6365/flow/test`，确认返回 `test`。自定义后端端口请替换 `6365`。服务状态通过 `systemctl status flux_agent` 检查，近期日志通过 `journalctl -u flux_agent -n 50 --no-pager` 查看。
 

@@ -2,15 +2,80 @@
 # 在面板自己的 Compose 目录运行，使用 Compose v2/v5、Python 3 和 OpenSSL。
 # 优先使用邻接模板；内置同版本模板允许单文件分发。所有来源均校验固定摘要。
 COMPOSE_REPO=liang0222/flux-panel
-COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r4}
+COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r5}
 PANEL_HEALTH_TIMEOUT=${FLUX_PANEL_HEALTH_TIMEOUT:-270}
 
 panel_error() { echo "❌ $*" >&2; return 1; }
 
+panel_apt_supported() (
+  local ID=''
+  [[ -r /etc/os-release ]] && . /etc/os-release
+  ((EUID == 0)) && [[ $ID == debian || $ID == ubuntu ]] && command -v apt-get >/dev/null
+)
+
+panel_install_packages() {
+  local mode="$1" fresh_engine=0
+  local packages=()
+  command -v python3 >/dev/null || packages+=(python3)
+  if [[ $mode == install ]]; then
+    command -v openssl >/dev/null || packages+=(openssl)
+  fi
+  command -v curl >/dev/null || packages+=(curl ca-certificates)
+  if ! command -v docker >/dev/null; then
+    [[ -z ${DOCKER_HOST:-}${DOCKER_CONTEXT:-} ]] ||
+      { panel_error '已指定 Docker 连接目标，请先安装对应的 Docker CLI。'; return 1; }
+    packages+=(docker.io)
+    fresh_engine=1
+  fi
+  (("${#packages[@]}")) || return 0
+  if [[ $mode == uninstall ]] || ! panel_apt_supported; then
+    panel_error "缺少依赖：${packages[*]}。Debian / Ubuntu 请用 root 运行安装；其他环境请先安装这些依赖。"
+    return 1
+  fi
+  echo "⬇️ 正在安装依赖：${packages[*]}"
+  apt-get -o DPkg::Lock::Timeout=60 update &&
+    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -o DPkg::Lock::Timeout=60 \
+      install -y --no-upgrade --no-install-recommends "${packages[@]}" </dev/null ||
+    { panel_error '依赖安装失败，请检查 APT 软件源及上方错误后重试。'; return 1; }
+  hash -r
+  if ((fresh_engine)) && ! docker info >/dev/null 2>&1 && command -v systemctl >/dev/null; then
+    systemctl start docker || { panel_error 'Docker 服务启动失败。'; return 1; }
+  fi
+}
+
+panel_compose_supported() {
+  local config_help up_help
+  config_help=$("$@" config --help 2>/dev/null) && up_help=$("$@" up --help 2>/dev/null) &&
+    [[ $config_help == *--format* && $up_help == *--wait-timeout* ]]
+}
+
+panel_prepare_dependencies() {
+  local mode="$1" work="$2" arch expected file url
+  panel_install_packages "$mode" || return 1
+  command -v python3 >/dev/null && ( [[ $mode != install ]] || command -v openssl >/dev/null ) ||
+    { panel_error '无法运行所需的 Python 3 或 OpenSSL。'; return 1; }
+  docker info >/dev/null 2>&1 ||
+    { panel_error '无法连接 Docker 服务，请检查守护进程、Docker context 和当前用户权限。'; return 1; }
+  PANEL_COMPOSE=(docker compose)
+  panel_compose_supported "${PANEL_COMPOSE[@]}" && return 0
+  [[ $(uname -s) == Linux ]] || { panel_error '请安装支持 JSON 配置及等待健康检查的 Docker Compose。'; return 1; }
+  case $(uname -m) in
+    x86_64) arch=x86_64; expected=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359 ;;
+    aarch64|arm64) arch=aarch64; expected=e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce ;;
+    *) panel_error '此架构需要预装支持 JSON 配置及等待健康检查的 Docker Compose。'; return 1 ;;
+  esac
+  file="$work/docker-compose"
+  url="https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-$arch"
+  echo '⬇️ 正在下载并校验本次面板操作所需的 Docker Compose。'
+  curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 10 --max-time 180 \
+    -o "$file" "$url" && [[ $(panel_sha256 "$file") == "$expected" ]] && chmod 700 "$file" ||
+    { panel_error 'Compose 下载或 SHA-256 校验失败。'; return 1; }
+  PANEL_COMPOSE=("$file")
+  panel_compose_supported "${PANEL_COMPOSE[@]}" ||
+    { panel_error '下载的 Docker Compose 无法在此环境运行。'; return 1; }
+}
+
 panel_init() {
-  command -v docker >/dev/null && docker compose version >/dev/null 2>&1 ||
-    { panel_error '需要支持 config --format json 和 up --wait 的 Docker Compose。'; return 1; }
-  command -v python3 >/dev/null || { panel_error '需要 Python 3 来校验 Compose 配置和容器归属。'; return 1; }
   PANEL_DIR=$(pwd -P) || return 1
   PANEL_FILE="$PANEL_DIR/docker-compose.yml"
   PANEL_ENV="$PANEL_DIR/.env"
@@ -35,7 +100,7 @@ panel_compose() {
   env -u JWT_SECRET -u FRONTEND_PORT -u BACKEND_PORT -u FRONTEND_BIND_IP -u BACKEND_BIND_IP \
     -u FRONTEND_BIND_IPV6 -u BACKEND_BIND_IPV6 -u FLUX_BACKEND_IMAGE -u FLUX_FRONTEND_IMAGE \
     -u PANEL_ALLOWED_ORIGINS COMPOSE_PROFILES= COMPOSE_REMOVE_ORPHANS=false COMPOSE_IGNORE_ORPHANS=false \
-    docker compose --project-name "$PANEL_PROJECT" --project-directory "$PANEL_DIR" \
+    "${PANEL_COMPOSE[@]}" --project-name "$PANEL_PROJECT" --project-directory "$PANEL_DIR" \
     --env-file "$env_file" -f "$file" "$@"
 }
 
@@ -70,7 +135,7 @@ sys.stdout.write(text)
 ' "$variant" <<'FLUX_COMPOSE_TEMPLATE'
 services:
   backend:
-    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r4}
+    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r5}
     # SQLite 统计任务只允许单实例；同一数据卷不得再挂载给其他后端。
     scale: 1
     container_name: springboot-backend
@@ -110,7 +175,7 @@ services:
       start_period: 60s
 
   frontend:
-    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r4}
+    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r5}
     container_name: vite-frontend
     restart: unless-stopped
     ports:
@@ -154,9 +219,9 @@ FLUX_COMPOSE_TEMPLATE
 panel_download_compose() {
   local file="$1" variant="$2" name="docker-compose-$2.yml" expected actual url mirror script_dir
   if [[ $variant == v4 ]]; then
-    expected=${FLUX_COMPOSE_SHA256_V4:-9f296c772581bea5b1155f1a78a77f5f0a0c2d66c304cdf4aa85bd289c0c2e84}
+    expected=${FLUX_COMPOSE_SHA256_V4:-9ddf099f6833074199df17cc76fa76386bcde3b0c3bb6e5683c7ce4775b7c6b7}
   else
-    expected=${FLUX_COMPOSE_SHA256_V6:-56dd7bd6db7ff15b05340e02ab8812e026f7eac9029f242a8166985656486e8b}
+    expected=${FLUX_COMPOSE_SHA256_V6:-706993aaf9e65442b98a974a8c13e1a9f60553165d9fe687ac0cda9614518851}
   fi
   [[ $expected =~ ^[0-9a-f]{64}$ && $COMPOSE_REF =~ ^[A-Za-z0-9._/-]+$ ]] ||
     { panel_error 'Compose ref 或 SHA-256 无效。'; return 1; }
@@ -493,6 +558,11 @@ panel_transaction() (
   trap 'exit 130' INT
   trap 'exit 143' TERM
   work=$(mktemp -d "$PANEL_DIR/.flux-panel.XXXXXX") || exit 1
+  if [[ $mode == install && ( -e $PANEL_FILE || -e $PANEL_ENV ) ]]; then
+    panel_error '当前目录已有配置，请使用更新或在空目录安装。'
+    exit 1
+  fi
+  panel_prepare_dependencies "$mode" "$work" || exit 1
   if [[ $mode == uninstall ]]; then
     panel_identify_existing "$work" || exit 1
     local confirm
@@ -505,7 +575,6 @@ panel_transaction() (
     exit 0
   fi
   if [[ $mode == install ]]; then
-    [[ ! -e $PANEL_FILE && ! -e $PANEL_ENV ]] || { panel_error '当前目录已有配置，请使用更新或在空目录安装。'; exit 1; }
     PANEL_PROJECT=${FLUX_PANEL_PROJECT:-flux-panel}
     [[ $PANEL_PROJECT =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { panel_error 'Compose 项目名格式无效。'; exit 1; }
     panel_new_owner || exit 1

@@ -125,7 +125,7 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
             return R.err("请先前往网站配置中设置面板后端地址");
         }
         StringBuilder command = new StringBuilder();
-        command.append("curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r4/install.sh")
+        command.append("curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r5/install.sh")
                 .append(" -o ./install.sh && chmod +x ./install.sh && ");
         String address = viteConfig.getValue().strip();
         String processedServerAddr = address.contains("://") ? address : GostUtil.processServerAddress(address);

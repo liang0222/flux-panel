@@ -142,8 +142,28 @@ jobs:
             [.manifests[].platform | select(.os == "linux").architecture] |
             (index("amd64") != null and index("arm64") != null)'
 
-  publish-agent-release:
+  smoke-panel-install:
     needs: publish-panel-images
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the published panel from a minimal Debian environment
+        run: |
+          docker run --rm --network host --workdir /panel \
+            --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+            --mount "type=bind,source=$PWD/panel_install.sh,target=/panel/install.sh,readonly" \
+            debian:bookworm-slim bash -ec '
+              if command -v python3 || command -v docker; then exit 1; fi
+              printf "1\n16366\n16365\n" | bash /panel/install.sh
+              curl -fsS http://127.0.0.1:16366/ >/dev/null
+              curl -fsS http://127.0.0.1:16366/flow/test | grep -qx test
+            '
+
+  publish-agent-release:
+    needs: smoke-panel-install
     runs-on: ubuntu-latest
     permissions:
       contents: write

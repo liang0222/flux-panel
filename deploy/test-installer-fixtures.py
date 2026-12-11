@@ -62,16 +62,38 @@ if command == 'curl':
     if destination != '/dev/null':
         if state.get('curl_failure'):
             sys.exit(22)
-        data = ('bad bytes' if state.get('bad_digest') else 'new binary').encode()
+        if args[-1].startswith('https://github.com/docker/compose/releases/'):
+            record('compose-download')
+            data = b'bad bytes' if state.get('bad_compose_digest') else Path(__file__).read_bytes()
+        else:
+            data = ('bad bytes' if state.get('bad_digest') else 'new binary').encode()
         Path(destination).write_bytes(data)
     record('curl')
     sys.exit(0)
 
-assert command == 'docker'
+if command == 'apt-get':
+    action = args[2]
+    record('apt:' + action)
+    if action == 'install':
+        assert args[3:6] == ['-y', '--no-upgrade', '--no-install-recommends']
+        assert args[6:] == ['python3', 'openssl', 'docker.io']
+        (base / 'dependencies-installed').touch()
+    sys.exit(0)
+
+assert command in ('docker', 'docker-compose')
+if command == 'docker-compose':
+    args.insert(0, 'compose')
 containers = state.get('containers', [])
+if args == ['info']:
+    sys.exit(0)
 if args[:2] == ['compose', 'version']:
     sys.exit(0)
 if args[0] == 'compose':
+    if args[1:] in (['config', '--help'], ['up', '--help']):
+        if command == 'docker' and state.get('missing_compose'):
+            sys.exit(1)
+        print('--format' if args[1] == 'config' else '--wait-timeout')
+        sys.exit(0)
     if 'config' in args:
         assert args[args.index('config') + 1:] in (['--format', 'json'], ['--quiet'])
         sys.exit(subprocess.run([os.environ['REAL_DOCKER'], *args]).returncode)
@@ -136,9 +158,10 @@ class Installers(unittest.TestCase):
         self.cli = self.bin / 'docker'
         self.cli.write_text(FIXTURE_CLI)
         self.cli.chmod(0o700)
-        for command in ('systemctl', 'curl'):
+        for command in ('systemctl', 'curl', 'apt-get'):
             (self.bin / command).symlink_to(self.cli)
-        for command, text in [('tcpkill', 'exit 0'), ('sleep', 'exit 0'), ('uname', 'echo x86_64')]:
+        for command, text in [('tcpkill', 'exit 0'), ('sleep', 'exit 0'),
+                              ('uname', 'if [[ $1 == -s ]]; then echo Linux; else echo x86_64; fi')]:
             stub = self.bin / command
             stub.write_text('#!/bin/bash\n' + text + '\n')
             stub.chmod(0o700)
@@ -170,6 +193,39 @@ class Installers(unittest.TestCase):
 
     def panel(self, choice, ok=True, **env):
         return self.exec_script([str(ROOT / 'panel_install.sh')], choice, ok, **env)
+
+    def panel_with_missing_dependencies(self, ok=True):
+        return self.exec_script(['-c', r'''
+            source "$1"
+            panel_apt_supported() { return 0; }
+            command() {
+                if [[ $1 == -v && ! -f $FIXTURE/dependencies-installed ]]; then
+                    case $2 in python3|openssl|docker) return 1;; esac
+                fi
+                builtin command "$@"
+            }
+            panel_sha256() {
+                if [[ ${1##*/} == docker-compose ]] && cmp -s "$1" "$FIXTURE/bin/docker"; then
+                    echo cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+                else
+                    sha256sum < "$1" | cut -d ' ' -f 1
+                fi
+            }
+            main''', '_', str(ROOT / 'panel_install.sh')], '1\n\n\n', ok)
+
+    def test_install_bootstraps_dependencies_then_starts_panel(self):
+        self.set_state(missing_compose=True)
+        self.panel_with_missing_dependencies()
+        self.assertEqual(self.events(), ['apt:update', 'apt:install', 'compose-download', 'curl',
+                                         'compose:pull', 'compose:up'])
+        self.assertTrue((self.base / 'docker-compose.yml').exists())
+
+    def test_install_rejects_unverified_compose_before_deploying(self):
+        self.set_state(missing_compose=True, bad_compose_digest=True)
+        result = self.panel_with_missing_dependencies(ok=False)
+        self.assertIn('SHA-256', result.stderr)
+        self.assertNotIn('compose:up', self.events())
+        self.assertFalse((self.base / 'docker-compose.yml').exists())
 
     def agent(self, choice, ok=True, **env):
         # Source script, setting paths only inside the harness. Stub systemctl/tcpkill/curl via PATH.
