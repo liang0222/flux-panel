@@ -64,12 +64,14 @@ if command == 'curl':
         print('test')
         sys.exit(0)
     if args[-1].endswith('/flow/upload'):
-        assert args[-1] == 'http://127.0.0.1:16365/flow/upload'
-        assert '--noproxy' in args and '@-' in args
+        local_panel = args[-1] == 'http://127.0.0.1:16365/flow/upload'
+        if local_panel:
+            assert '--noproxy' in args
+        assert '@-' in args
         assert 'fixture-agent-secret-123' not in ' '.join(args)
-        assert sys.stdin.read() == 'X-Node-Secret: fixture-agent-secret-123\n'
-        record('local-panel:authenticate')
-        if state.get('reject_local_secret'):
+        assert sys.stdin.read().startswith('X-Node-Secret: fixture-agent-secret-123')
+        record('local-panel:authenticate' if local_panel else 'panel:authenticate')
+        if state.get('reject_panel_secret'):
             sys.exit(22)
         print('ok')
         sys.exit(0)
@@ -451,12 +453,22 @@ class Installers(unittest.TestCase):
         self.assertEqual(config['addr'], '127.0.0.1:16365')
         self.assertEqual(self.events().count('local-panel:authenticate'), 1)
 
-    def test_agent_preserves_configured_address_when_local_secret_is_rejected(self):
-        self.set_state(unreachable_panel=True, reject_local_secret=True)
-        result = self.agent('1\nexample.test:6365\nfixture-agent-secret-123\n')
-        config = json.loads((self.base / 'agent/config.json').read_text())
-        self.assertEqual(config['addr'], 'example.test:6365')
-        self.assertIn('面板不可达', result.stdout)
+    def test_agent_rejects_unreachable_panel_without_altering_running_agent(self):
+        self.legacy_agent(unreachable_panel=True, reject_panel_secret=True)
+        result = self.agent('1\nexample.test:6365\nfixture-agent-secret-123\n', ok=False)
+        self.assertIn('面板不可达', result.stderr)
+        self.assertEqual((self.base / 'agent/config.json').read_text(), '{"config":true}')
+        self.assertEqual((self.base / 'agent/flux_agent').read_text(), 'old binary')
+        self.assertTrue((self.base / 'active').exists())
+
+    def test_agent_rejects_invalid_secret_without_altering_running_agent(self):
+        self.legacy_agent(reject_panel_secret=True)
+        result = self.agent('1\nexample.test:6366\nfixture-agent-secret-123\n', ok=False)
+        self.assertIn('节点认证失败', result.stderr)
+        self.assertEqual(self.events(), ['panel:authenticate'])
+        self.assertEqual((self.base / 'agent/config.json').read_text(), '{"config":true}')
+        self.assertEqual((self.base / 'agent/flux_agent').read_text(), 'old binary')
+        self.assertTrue((self.base / 'active').exists())
 
     def test_agent_update_retains_configuration(self):
         self.legacy_agent()

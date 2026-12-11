@@ -46,9 +46,9 @@ interface ConfigItem {
 const CONFIG_ITEMS: ConfigItem[] = [
   {
     key: 'ip',
-    label: '面板后端地址',
-    placeholder: '请输入面板后端IP:PORT（IPv6 用 [地址]:端口）',
-    description: '填写节点可访问的 IP:端口或 HTTPS 面板地址。IPv6 请使用方括号。通过反向代理连接时，需要转发 /flow 和 /system-info。',
+    label: '节点连接的面板地址',
+    placeholder: '例如 https://panel.example.com',
+    description: '外部节点填写浏览器打开面板的地址（默认前端端口 6366）。仅同机运行时可填 127.0.0.1:6365。自建反代需转发 /flow 和 /system-info，IPv6 地址请加方括号。',
     type: 'input'
   },
   {
@@ -399,6 +399,15 @@ export default function ConfigPage() {
                   
                   {/* 渲染配置项 */}
                   {renderConfigItem(item)}
+                  {item.key === 'ip' && (
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      onPress={() => handleConfigChange('ip', window.location.origin)}
+                    >
+                      使用当前面板地址
+                    </Button>
+                  )}
                   
                   {/* 分隔线 */}
                   {!isLastItem && (

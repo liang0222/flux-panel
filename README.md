@@ -101,7 +101,7 @@ BASH
 
 ### 节点端
 
-1. 在「网站配置 → 面板后端地址」填写节点能访问的地址。只装同机节点时，填 `127.0.0.1:6365`。有独立节点时，填它们可访问的面板 HTTPS 地址或可信内网地址。使用面板自带前端代理时也可填 `http://服务器IP:6366`，后端端口无需对公网开放。
+1. 在「网站配置 → 节点连接的面板地址」（旧版叫「面板后端地址」）填入节点能打开的面板地址。外部节点用浏览器访问面板的同一个地址，有 HTTPS 域名就填 `https://面板域名`，默认端口直连填 `http://服务器IP:6366`。仅同机使用时可填 `127.0.0.1:6365`。自建反向代理需转发 `/flow/test`、`/flow/upload`、`/flow/config` 和 `/system-info`（WebSocket）。
 2. 在「节点监控」新增节点，点击「安装」。把复制的命令粘贴到节点服务器执行。
 3. 回到「节点监控」，确认节点显示在线。
 
@@ -115,7 +115,7 @@ curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent
 
 安装器按架构下载 [GitHub Release](https://github.com/liang0222/flux-panel/releases/tag/2.0.7-beta-r6) 资产并校验固定 SHA-256。选 `2` 升级节点会保留现有地址。旧节点因面板地址填错而离线时，先在「网站配置」更正地址，再重新复制该节点的安装命令并执行。
 
-节点连不上时，在节点服务器测试配置地址的 `/flow/test`，应返回 `test`。同机默认地址是 `http://127.0.0.1:6365/flow/test`。服务日志用 `journalctl -u flux_agent -n 50 --no-pager` 查看。
+节点连不上时，在节点服务器测试配置地址的 `/flow/test`，应返回 `test`。这一步只检查 HTTP 连通性，节点在线以「节点监控」为准。旧版面板和节点请成套使用。原版 `bqlpfy/flux-panel` 的 `2.0.7-beta` 后端使用 URL 参数认证，当前 fork 的节点使用 `X-Node-Secret` 请求头。服务日志用 `journalctl -u flux_agent -n 50 --no-pager` 查看。
 
 ## 免责声明
 

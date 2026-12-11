@@ -122,7 +122,7 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
         }
         ViteConfig viteConfig = viteConfigService.getOne(new QueryWrapper<ViteConfig>().eq("name", "ip"));
         if (viteConfig == null || viteConfig.getValue() == null || viteConfig.getValue().isBlank()) {
-            return R.err("请先前往网站配置中设置面板后端地址");
+            return R.err("请先在网站配置中填写节点连接的面板地址");
         }
         StringBuilder command = new StringBuilder();
         command.append("curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r6/install.sh")

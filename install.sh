@@ -337,18 +337,30 @@ EOF
   systemctl start flux_agent && wait_for_agent || exit 1
 )
 
-agent_panel_reachable() {
-  local panel_url="$1"
+agent_panel_request() {
+  local panel_url="$1" path="$2"
+  shift 2
   local curl_args=()
   [[ $panel_url == *://* ]] || panel_url="http://$panel_url"
   case "$panel_url" in
     http://127.0.0.1:*|http://localhost:*|http://\[::1\]:*) curl_args+=(--noproxy '*') ;;
   esac
-  [[ $(curl -q -fsS -m 6 "${curl_args[@]}" -- "$panel_url/flow/test" 2>/dev/null) == test ]]
+  curl -q -fsS -m 6 "${curl_args[@]}" "$@" -- "$panel_url$path" 2>/dev/null
+}
+
+agent_panel_reachable() {
+  [[ $(agent_panel_request "$1" /flow/test) == test ]]
+}
+
+agent_panel_accepts_secret() {
+  # 空批次只验证节点密钥。通过标准输入传递请求头，避免密钥出现在进程参数中。
+  [[ $(printf 'X-Node-Secret: %s\n' "$SECRET" |
+    agent_panel_request "$1" /flow/upload -H @- -H 'Content-Type: application/json' \
+      --data-binary '[]') == ok ]]
 }
 
 agent_use_local_panel() {
-  local ports port address reply
+  local ports port address
   local template='{{if eq (index .Config.Labels "com.docker.compose.service") "backend"}}{{range (index .NetworkSettings.Ports "6365/tcp")}}{{if or (eq .HostIp "127.0.0.1") (eq .HostIp "0.0.0.0")}}{{println .HostPort}}{{end}}{{end}}{{end}}'
   command -v docker >/dev/null || return 1
   ports=$(env -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock container inspect \
@@ -356,25 +368,26 @@ agent_use_local_panel() {
   IFS= read -r port <<< "$ports"
   [[ $port =~ ^[0-9]{1,5}$ ]] || return 1
   address="127.0.0.1:$port"
-  # 空批次验证节点密钥，避免把其他面板或不相干的 HTTP 服务当成本机面板。
-  reply=$(printf 'X-Node-Secret: %s\n' "$SECRET" |
-    curl -q -fsS --noproxy '*' -m 6 -H @- -H 'Content-Type: application/json' \
-      --data-binary '[]' -- "http://$address/flow/upload" 2>/dev/null) || return 1
-  [[ $reply == ok ]] || return 1
+  agent_panel_reachable "$address" || return 1
+  agent_panel_accepts_secret "$address" || return 1
   SERVER_ADDR=$address
   echo "✅ 检测到同机面板，节点将连接 $SERVER_ADDR。"
 }
 
 install_flux_agent() {
   get_config_params || return 1
-  agent_panel_reachable "$SERVER_ADDR" || agent_use_local_panel || true
+  if agent_panel_reachable "$SERVER_ADDR"; then
+    if ! agent_panel_accepts_secret "$SERVER_ADDR"; then
+      echo "❌ 面板可达，但节点认证失败。请核对节点密钥，并确认面板版本支持此节点。" >&2
+      return 1
+    fi
+  elif ! agent_use_local_panel; then
+    echo "❌ 面板不可达：$SERVER_ADDR。外部节点请填写浏览器可访问的面板地址（默认端口 6366）。" >&2
+    return 1
+  fi
   agent_transaction install || return 1
   check_and_install_tcpkill
-  if agent_panel_reachable "$SERVER_ADDR"; then
-    echo "✅ 节点服务已启动，面板可达。配置目录: $INSTALL_DIR"
-  else
-    echo "⚠️ 节点服务已启动，但面板不可达。请检查面板地址、后端监听和防火墙。"
-  fi
+  echo "✅ 节点服务已启动，面板已接受节点密钥。请在节点监控确认在线状态。配置目录: $INSTALL_DIR"
 }
 
 update_flux_agent() {
