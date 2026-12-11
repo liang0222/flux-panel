@@ -195,6 +195,38 @@ jobs:
           echo 'Installed panel did not see the same-host node online.' >&2
           exit 1
           SMOKE
+      - name: Verify a separate node through the public panel address
+        run: |
+          docker exec springboot-backend sqlite3 /app/data/gost.db \
+            "INSERT INTO node (name,secret,server_ip,port,created_time,status)
+             VALUES ('smoke-external','ci-external-fixture','192.0.2.1','18081',0,0)"
+          docker run --rm -d --name flux-external-smoke --add-host panel.test:host-gateway \
+            --mount "type=bind,source=$PWD/install.sh,target=/installer.sh,readonly" \
+            --mount "type=bind,source=$PWD/agent-dist/gost-amd64,target=/flux-agent,readonly" \
+            debian:bookworm-slim sleep infinity
+          trap 'docker rm -f flux-external-smoke >/dev/null 2>&1 || true' EXIT
+          docker exec -i flux-external-smoke bash -e <<'EXTERNAL'
+          apt-get -qq update
+          apt-get -qq install -y --no-install-recommends curl ca-certificates
+          source /installer.sh
+          SERVER_ADDR=http://panel.test:16366
+          SECRET=ci-external-fixture
+          get_config_params
+          agent_panel_reachable "$SERVER_ADDR"
+          agent_panel_accepts_secret "$SERVER_ADDR"
+          mkdir /node
+          printf '{"addr":"%s","secret":"%s"}\n' "$SERVER_ADDR" "$SECRET" > /node/config.json
+          printf '{}\n' > /node/gost.json
+          EXTERNAL
+          docker exec -d --workdir /node flux-external-smoke bash -c 'exec /flux-agent > /tmp/flux-agent.log 2>&1'
+          for ((i=0; i<30; i++)); do
+            status=$(docker exec springboot-backend sqlite3 /app/data/gost.db "SELECT status FROM node WHERE name = 'smoke-external'")
+            if [[ $status == 1 ]]; then exit 0; fi
+            sleep 1
+          done
+          docker exec flux-external-smoke cat /tmp/flux-agent.log
+          echo 'The panel did not see the separate node online through its frontend port.' >&2
+          exit 1
 
   publish-agent-release:
     needs: smoke-panel-install

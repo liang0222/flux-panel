@@ -39,7 +39,7 @@
 
 ## 部署流程
 
-面板镜像和 Linux 节点均使用 `2.0.7-beta-r6`，支持 `amd64` 和 `arm64`。已有部署请先备份配置和 SQLite，再升级面板并验证健康状态，最后分批升级节点。
+面板镜像和 Linux 节点均使用 `2.0.7-beta-r7`，支持 `amd64` 和 `arm64`。已有部署请先备份配置和 SQLite，再升级面板并验证健康状态，最后分批升级节点。
 
 ### 面板端
 
@@ -48,7 +48,7 @@
 在 Debian 或 Ubuntu 服务器上，以 root 进入存放面板配置的空目录。用下面的命令安装，选 `1`，两个端口提示直接回车即可。脚本会自动补齐缺少的依赖。
 
 ```bash
-curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r6/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
+curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r7/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
 ```
 
 安装完成后打开 `http://服务器IP:6366/`。如果改过前端端口，用实际端口替换 `6366`。防火墙或云安全组有入站限制时，只需允许访问来源连接前端端口。后端默认继续监听本机 `127.0.0.1:6365`。
@@ -101,7 +101,7 @@ BASH
 
 ### 节点端
 
-1. 在「网站配置 → 节点连接的面板地址」（旧版叫「面板后端地址」）填入节点能打开的面板地址。外部节点用浏览器访问面板的同一个地址，有 HTTPS 域名就填 `https://面板域名`，默认端口直连填 `http://服务器IP:6366`。仅同机使用时可填 `127.0.0.1:6365`。自建反向代理需转发 `/flow/test`、`/flow/upload`、`/flow/config` 和 `/system-info`（WebSocket）。
+1. 打开「网站配置 → 节点连接的面板地址」（旧版叫「面板后端地址」）。如果节点服务器和你的浏览器使用同一个地址访问面板，点「使用当前面板地址」，再保存。外部节点用 `https://面板域名` 或 `http://服务器IP:6366`（自定义前端端口请替换）。仅同机使用时可填 `127.0.0.1:6365`。自建反向代理需转发 `/flow/test`、`/flow/upload`、`/flow/config` 和 `/system-info`（WebSocket）。
 2. 在「节点监控」新增节点，点击「安装」。把复制的命令粘贴到节点服务器执行。
 3. 回到「节点监控」，确认节点显示在线。
 
@@ -110,10 +110,10 @@ BASH
 也可以在节点服务器手动运行安装器，选 `1` 后按提示填写面板地址和节点密钥：
 
 ```bash
-curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r6/install.sh -o install.sh && bash install.sh
+curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r7/install.sh -o install.sh && bash install.sh
 ```
 
-安装器按架构下载 [GitHub Release](https://github.com/liang0222/flux-panel/releases/tag/2.0.7-beta-r6) 资产并校验固定 SHA-256。选 `2` 升级节点会保留现有地址。旧节点因面板地址填错而离线时，先在「网站配置」更正地址，再重新复制该节点的安装命令并执行。
+安装器先检查面板地址和节点密钥，再下载并校验 [GitHub Release](https://github.com/liang0222/flux-panel/releases/tag/2.0.7-beta-r7) 中对应架构的二进制。已有节点因地址填错而离线时，在「网站配置」保存正确地址，再回「节点监控」复制原节点的安装命令，在原节点服务器执行即可。菜单 `2` 只升级程序，会继续使用原地址。
 
 节点连不上时，在节点服务器测试配置地址的 `/flow/test`，应返回 `test`。这一步只检查 HTTP 连通性，节点在线以「节点监控」为准。旧版面板和节点请成套使用。原版 `bqlpfy/flux-panel` 的 `2.0.7-beta` 后端使用 URL 参数认证，当前 fork 的节点使用 `X-Node-Secret` 请求头。服务日志用 `journalctl -u flux_agent -n 50 --no-pager` 查看。
 
