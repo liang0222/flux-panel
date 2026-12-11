@@ -7,19 +7,21 @@ import cn.hutool.core.util.StrUtil;
 import com.admin.common.dto.*;
 import com.admin.common.lang.R;
 import com.admin.common.utils.JwtUtil;
-import com.admin.common.utils.Md5Util;
+import com.admin.common.utils.PasswordHash;
 import com.admin.entity.*;
 import com.admin.mapper.UserMapper;
 import com.admin.service.*;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.BeanUtils;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
-import javax.annotation.Resource;
+import jakarta.annotation.Resource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -72,10 +74,15 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
 
         User user = this.getOne(new QueryWrapper<User>().eq("user", loginDto.getUsername()));
         if (user == null) return R.err("账号或密码错误");
-        if (!user.getPwd().equals(Md5Util.md5(loginDto.getPassword())))  return R.err("账号或密码错误");
-        if (user.getStatus() == 0)  return R.err("账号被停用");
+        if (!PasswordHash.matches(loginDto.getPassword(), user.getPwd())) return R.err("账号或密码错误");
+        if (!Objects.equals(user.getStatus(), 1)) return R.err("账号被停用");
+        if (PasswordHash.isLegacy(user.getPwd()) && !this.update(new UpdateWrapper<User>()
+                .eq("id", user.getId()).eq("pwd", user.getPwd())
+                .set("pwd", PasswordHash.encode(loginDto.getPassword())))) {
+            return R.err("账号信息已更新，请重试");
+        }
         String token = JwtUtil.generateToken(user);
-        boolean requirePasswordChange = Objects.equals(loginDto.getUsername(), "admin_user") || Objects.equals(loginDto.getPassword(), "admin_user");
+        boolean requirePasswordChange = Objects.equals(loginDto.getPassword(), "admin_user");
         return R.ok(MapUtil.builder()
                 .put("token", token)
                 .put("name", user.getUser())
@@ -86,11 +93,11 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
 
     @Override
     public R createUser(UserDto userDto) {
-        int count = this.count(new QueryWrapper<User>().eq("user", userDto.getUser()));
+        long count = this.count(new QueryWrapper<User>().eq("user", userDto.getUser()));
         if (count > 0) return R.err("用户名已存在");
         User user = new User();
         BeanUtils.copyProperties(userDto, user);
-        user.setPwd(Md5Util.md5(userDto.getPwd()));
+        user.setPwd(PasswordHash.encode(userDto.getPwd()));
         user.setStatus(1);
         user.setRoleId(1);
         long currentTime = System.currentTimeMillis();
@@ -112,14 +119,14 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         if (user == null) return R.err("用户不存在");
         if (user.getRoleId() == 0) return R.err("请不要作死");
 
-        int count = this.count(new QueryWrapper<User>().eq("user", userUpdateDto.getUser()).ne("id", userUpdateDto.getId()));
+        long count = this.count(new QueryWrapper<User>().eq("user", userUpdateDto.getUser()).ne("id", userUpdateDto.getId()));
         if (count > 0) return R.err("用户名已存在");
 
 
         User updateUser = new User();
         BeanUtils.copyProperties(userUpdateDto, updateUser);
         if (StrUtil.isNotBlank(userUpdateDto.getPwd())) {
-            updateUser.setPwd(Md5Util.md5(userUpdateDto.getPwd()));
+            updateUser.setPwd(PasswordHash.encode(userUpdateDto.getPwd()));
         } else {
             updateUser.setPwd(null); // 不更新密码字段
         }
@@ -170,21 +177,21 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         if (!changePasswordDto.getNewPassword().equals(changePasswordDto.getConfirmPassword())) {
             return R.err("新密码和确认密码不匹配");
         }
-        String currentPasswordMd5 = Md5Util.md5(changePasswordDto.getCurrentPassword());
-        if (!user.getPwd().equals(currentPasswordMd5)) {
+        if (!PasswordHash.matches(changePasswordDto.getCurrentPassword(), user.getPwd())) {
             return R.err("当前密码错误");
         }
         if (!user.getUser().equals(changePasswordDto.getNewUsername())) {
-            user.setPwd(Md5Util.md5(changePasswordDto.getNewPassword()));
-            int count = this.count(new QueryWrapper<User>().eq("user", changePasswordDto.getNewUsername()).ne("id", user.getId()));
+            long count = this.count(new QueryWrapper<User>().eq("user", changePasswordDto.getNewUsername()).ne("id", user.getId()));
             if (count > 0) return R.err("用户名已存在");
         }
         User updateUser = new User();
         updateUser.setId(user.getId());
         updateUser.setUser(changePasswordDto.getNewUsername());
-        updateUser.setPwd(Md5Util.md5(changePasswordDto.getNewPassword()));
+        updateUser.setPwd(PasswordHash.encode(changePasswordDto.getNewPassword()));
         updateUser.setUpdatedTime(System.currentTimeMillis());
-        this.updateById(updateUser);
+        if (!this.update(updateUser, new UpdateWrapper<User>().eq("id", user.getId()).eq("pwd", user.getPwd()))) {
+            return R.err("账号信息已更新，请重试");
+        }
         return R.ok();
     }
 

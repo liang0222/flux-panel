@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import javax.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * 权限控制切面
@@ -46,4 +46,4 @@ public class RoleAspect {
         // 权限检查通过，执行原方法
         return joinPoint.proceed();
     }
-} 
+}

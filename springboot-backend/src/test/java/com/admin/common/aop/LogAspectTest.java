@@ -92,7 +92,7 @@ class LogAspectTest {
         assertSame(failure, assertThrows(IllegalStateException.class, () -> controller.fail(failure)));
         R response = new GlobalExceptionHandler().Exception(failure);
         assertEquals(-2, response.getCode());
-        assertEquals(failure.getMessage(), response.getMsg());
+        assertFalse(response.getMsg().contains("opaque-"));
         assertEquals(2, events.list.size());
         assertTrue(events.list.getFirst().getFormattedMessage().contains("IP地址:[2001:db8::5]"));
         for (ILoggingEvent event : events.list) {

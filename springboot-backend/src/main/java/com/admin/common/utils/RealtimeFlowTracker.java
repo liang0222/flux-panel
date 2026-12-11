@@ -119,10 +119,14 @@ public class RealtimeFlowTracker {
      * 最近一次收到上报的时间
      */
     public Long lastReportTime() {
+        return lastReportTime(null);
+    }
+
+    public Long lastReportTime(Integer userId) {
         long latest = 0L;
         for (Bucket bucket : buckets.values()) {
             synchronized (bucket) {
-                if (!bucket.samples.isEmpty()) {
+                if ((userId == null || userId.equals(bucket.userId)) && !bucket.samples.isEmpty()) {
                     latest = Math.max(latest, bucket.samples.peekLast().timestamp);
                 }
             }

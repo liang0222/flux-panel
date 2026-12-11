@@ -2,7 +2,7 @@
 
 # 发布任务会用构建产物核对脚本内固定的 SHA-256；镜像站只负责传输。
 AGENT_REPO="liang0222/flux-panel"
-AGENT_RELEASE_TAG="2.0.7-beta-r1"
+AGENT_RELEASE_TAG="2.0.7-beta-r2"
 INSTALL_DIR="/etc/flux_agent"
 SERVICE_DIR="/etc/systemd/system"
 MEM_LIMIT="${FLUX_AGENT_MEMLIMIT:-512MiB}"
@@ -27,8 +27,8 @@ download_agent() {
   local dest="$1" arch expected base source actual url
   arch=$(get_architecture) || return 1
   case "$arch" in
-    amd64) expected=7906f62bb387b6d7db3f73213271499185376172b03a96be7b63e18598c50d84 ;;
-    arm64) expected=122e3bea871705cc9a72475b6d46f3e97df2f39af2372dccd748793dec59b490 ;;
+    amd64) expected=d2d7caa0a9398c3bb2f02312f736b071ff538bcf7a279fac9eb6cc429c4853c2 ;;
+    arm64) expected=b1b21891431ff7175cddc7732af7369060ace67ed59cb15292ddec6f71553fa8 ;;
   esac
   expected=${FLUX_AGENT_SHA256:-$expected}
   [[ $expected =~ ^[0-9a-f]{64}$ ]] || {
@@ -141,24 +141,37 @@ check_and_install_tcpkill() {
 
 # 安装参数只写到权限 600 的 JSON 文件。终端交互不回显密钥。
 get_config_params() {
-  if [[ -z ${SERVER_ADDR:-} ]]; then
-    read -r -p "服务器地址: " SERVER_ADDR || return 1
+  if [[ -z "$SERVER_ADDR" || -z "$SECRET" ]]; then
+    echo "请输入配置参数："
+
+    if [[ -z "$SERVER_ADDR" ]]; then
+      read -p "服务器地址: " SERVER_ADDR
+    fi
+
+    if [[ -z "$SECRET" ]]; then
+      read -rs -p "密钥: " SECRET
+      echo
+    fi
+
+    if [[ -z "$SERVER_ADDR" || -z "$SECRET" ]]; then
+      echo "❌ 参数不完整，操作取消。"
+      exit 1
+    fi
   fi
-  if [[ -z ${SECRET:-} ]]; then
-    read -rs -p "密钥: " SECRET || return 1
-    printf '\n'
+
+  SERVER_ADDR="${SERVER_ADDR%/}"
+
+  local host='([[:alnum:]_.-]+|\[[[:xdigit:]:.]+\])'
+  local port='[0-9]{1,5}'
+  local direct="^$host:$port$"
+  local url="^https?://$host(:$port)?$"
+  if ! [[ "$SERVER_ADDR" =~ $direct || "$SERVER_ADDR" =~ $url ]]; then
+    echo "❌ 请输入 IP:端口、[IPv6]:端口或 HTTPS 面板地址。"
+    exit 1
   fi
-  SERVER_ADDR="${SERVER_ADDR#http://}"
-  SERVER_ADDR="${SERVER_ADDR#https://}"
-  SERVER_ADDR="${SERVER_ADDR%%/*}"
-  if ! [[ $SERVER_ADDR =~ ^(\[[0-9a-fA-F:%.]+\]|[a-zA-Z0-9_.-]+):([0-9]{1,5})$ ]] ||
-     (( 10#${BASH_REMATCH[2]} < 1 || 10#${BASH_REMATCH[2]} > 65535 )); then
-    echo "❌ 请使用 IP 或域名:后端端口，IPv6 地址须带方括号。" >&2
-    return 1
-  fi
-  if [[ -z $SECRET || $SECRET =~ [[:cntrl:]] ]]; then
-    echo "❌ 节点密钥缺失或包含控制字符。" >&2
-    return 1
+  if ! [[ "$SECRET" =~ ^[A-Za-z0-9_-]+$ ]]; then
+    echo "❌ 节点密钥格式无效。"
+    exit 1
   fi
 }
 
@@ -328,7 +341,9 @@ install_flux_agent() {
   get_config_params && agent_transaction install || return 1
   check_and_install_tcpkill
   echo "✅ 节点安装完成，服务已启动。配置目录: $INSTALL_DIR"
-  if curl -fsS -m 6 -o /dev/null -- "http://$SERVER_ADDR/flow/test" 2>/dev/null; then
+  local panel_url="$SERVER_ADDR"
+  [[ $panel_url == *://* ]] || panel_url="http://$panel_url"
+  if curl -fsS -m 6 -o /dev/null -- "$panel_url/flow/test" 2>/dev/null; then
     echo "✅ 面板后端可达。"
   else
     echo "⚠️ 节点已启动，面板连通性检查失败。请检查后端绑定地址及安全组。"

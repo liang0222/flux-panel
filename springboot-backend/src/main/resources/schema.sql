@@ -24,6 +24,15 @@ CREATE TABLE IF NOT EXISTS forward_port (
   port INTEGER NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_forward_port_forward_node ON forward_port(forward_id, node_id);
+
+CREATE TABLE IF NOT EXISTS flow_report_stream (
+  node_id INTEGER NOT NULL,
+  stream_id TEXT NOT NULL,
+  last_sequence INTEGER NOT NULL,
+  PRIMARY KEY (node_id, stream_id)
+);
+
 -- 端口转发流量采集记录（每 5 分钟一条，按转发端口维度保存计数器快照与增量）
 CREATE TABLE IF NOT EXISTS forward_flow_statistics (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

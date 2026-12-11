@@ -5,7 +5,7 @@ import com.admin.mapper.ViteConfigMapper;
 import com.admin.service.ViteConfigService;
 import com.admin.common.lang.R;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -29,11 +29,11 @@ public class ViteConfigServiceImpl extends ServiceImpl<ViteConfigMapper, ViteCon
     public R getConfigs() {
         List<ViteConfig> configList = this.list();
         Map<String, String> configMap = new HashMap<>();
-        
+
         for (ViteConfig config : configList) {
             configMap.put(config.getName(), config.getValue());
         }
-        
+
         return R.ok(configMap);
     }
 

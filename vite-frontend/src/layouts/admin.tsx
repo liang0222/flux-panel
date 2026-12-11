@@ -255,10 +255,10 @@ export default function AdminLayout({
           <div className={`flex ${isMobile ? 'min-h-screen' : 'h-screen'} bg-gray-100 dark:bg-black`}>
       {/* 移动端遮罩层 */}
       {isMobile && mobileMenuVisible && (
-        <div 
-          aria-hidden="true"
+        <button
+          type="button"
+          aria-label="关闭侧边菜单"
           className="fixed inset-0 backdrop-blur-sm bg-white/50 dark:bg-black/30 z-40"
-          role="presentation"
           onClick={hideMobileMenu}
         />
       )}
@@ -471,4 +471,4 @@ export default function AdminLayout({
       </Modal>
     </div>
   );
-} 
+}

@@ -12,6 +12,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -35,6 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class FlowReportTransactionTest {
     private static final String NODE_A = "flow-test-node-a";
     private static final String NODE_B = "flow-test-node-b";
@@ -157,8 +159,8 @@ class FlowReportTransactionTest {
     }
 
     @Test
-    void keepsLegacyAcknowledgmentsAndZeroRatioBilling() throws Exception {
-        expectAck(upload("unknown-fixture", null, BODY));
+    void rejectsUnknownLegacyNodesAndPreservesZeroRatioBilling() throws Exception {
+        upload("unknown-fixture", null, BODY).andExpect(status().isUnauthorized());
         expectAck(upload(NODE_A, null, BODY));
         expectAck(upload(NODE_A, null, BODY));
         assertCounters(64, 24);
@@ -185,6 +187,18 @@ class FlowReportTransactionTest {
             request.header(FlowController.BATCH_ID_HEADER, batchId);
         }
         return mvc.perform(request);
+    }
+
+    @Test
+    void acceptsHeaderAuthenticationAndLimitsPayloadSize() throws Exception {
+        expectAck(mvc.perform(post("/flow/upload").header("X-Node-Secret", NODE_A)
+                .header(FlowController.BATCH_ID_HEADER, BATCH)
+                .contentType(MediaType.APPLICATION_JSON).content(BODY)));
+        mvc.perform(post("/flow/upload").header("X-Node-Secret", NODE_A)
+                .contentType(MediaType.APPLICATION_JSON).content(" ".repeat(4 * 1024 * 1024 + 1)))
+                .andExpect(status().isPayloadTooLarge());
+        assertCounters(32, 12);
+        assertEquals(1, receiptCount());
     }
 
     private void expectAck(ResultActions response) throws Exception {

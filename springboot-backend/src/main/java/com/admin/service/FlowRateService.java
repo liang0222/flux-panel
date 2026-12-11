@@ -53,6 +53,9 @@ public class FlowRateService {
      * @return 实时速率汇总
      */
     public FlowRateDto getCurrentRate(Integer userId, boolean admin) {
+        if (!admin && userId == null) {
+            throw new IllegalArgumentException("User ID is required");
+        }
         List<RealtimeFlowTracker.ForwardRate> rates = realtimeFlowTracker.currentRates(admin ? null : userId);
 
         long inRate = 0L;
@@ -69,7 +72,7 @@ public class FlowRateService {
 
         FlowRateDto dto = new FlowRateDto();
         dto.setWindowSeconds(RealtimeFlowTracker.WINDOW_SECONDS);
-        dto.setSampleTime(realtimeFlowTracker.lastReportTime());
+        dto.setSampleTime(admin ? realtimeFlowTracker.lastReportTime() : realtimeFlowTracker.lastReportTime(userId));
         dto.setScope(admin ? "all" : "self");
         dto.setInRate(inRate);
         dto.setOutRate(outRate);

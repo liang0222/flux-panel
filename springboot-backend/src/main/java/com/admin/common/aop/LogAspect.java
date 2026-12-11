@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import javax.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequest;
 
 @Component
 @Aspect
@@ -37,13 +37,14 @@ public class LogAspect {
         }
 
         HttpServletRequest request = attributes.getRequest();
-        HttpMethod requestMethod = HttpMethod.resolve(request.getMethod());
+        String requestMethod = java.util.Arrays.stream(HttpMethod.values())
+                .map(HttpMethod::name).filter(request.getMethod()::equals).findFirst().orElse("-");
         String controllerMethod = joinPoint.getSignature().getDeclaringTypeName() + "." + joinPoint.getSignature().getName();
 
         // 仅记录白名单元数据。请求和响应数据可在任意字段、甚至自由文本中携带凭据。
         // 不读取参数、响应内容、URI 或异常消息，也不将异常对象交给日志框架。
         log.info("【请求日志】用户ID:[{}], IP地址:[{}], 请求方式:[{}], 控制器方法:[{}], 结果:[{}], 业务码:[{}], 异常类型:[{}]",
-                userIdForLog(request), ipForLog(request), requestMethod == null ? "-" : requestMethod,
+                userIdForLog(request), ipForLog(request), requestMethod,
                 controllerMethod, outcome, code, exceptionType);
     }
 

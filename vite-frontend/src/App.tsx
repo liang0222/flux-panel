@@ -20,13 +20,13 @@ const SettingsPage = lazy(() =>
   import("@/pages/settings").then((m) => ({ default: m.SettingsPage })),
 );
 
-import AdminLayout from "@/layouts/admin";
-import H5Layout from "@/layouts/h5";
-import H5SimpleLayout from "@/layouts/h5-simple";
+const AdminLayout = lazy(() => import("@/layouts/admin"));
+const H5Layout = lazy(() => import("@/layouts/h5"));
+const H5SimpleLayout = lazy(() => import("@/layouts/h5-simple"));
 
 import { isLoggedIn } from "@/utils/auth";
 import { isWebViewFunc } from "@/utils/panel";
-import { siteConfig } from "@/config/site";
+import { getCachedConfig, siteConfig } from "@/config/site";
 
 // 检测是否为H5模式
 const useH5Mode = () => {
@@ -113,7 +113,7 @@ const ProtectedRoute = ({ children, useSimpleLayout = false, skipLayout = false 
     Layout = AdminLayout;
   }
   
-  return <Layout>{children}</Layout>;
+  return <LazyPage><Layout>{children}</Layout></LazyPage>;
 };
 
 
@@ -148,8 +148,6 @@ function App() {
     // 异步检查是否有配置更新
     const checkTitleUpdate = async () => {
       try {
-        // 引入必要的函数
-        const { getCachedConfig } = await import('@/config/site');
         const cachedAppName = await getCachedConfig('app_name');
         if (cachedAppName && cachedAppName !== document.title) {
           document.title = cachedAppName;

@@ -1,6 +1,6 @@
 services:
   backend:
-    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r1}
+    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r2}
     # SQLite 统计任务只允许单实例；同一数据卷不得再挂载给其他后端。
     scale: 1
     container_name: springboot-backend
@@ -9,6 +9,7 @@ services:
       DB_PATH: /app/data/gost.db
       JWT_SECRET: ${JWT_SECRET:?请先在 .env 设置随机 JWT_SECRET（openssl rand -hex 32）}
       PANEL_ALLOWED_ORIGINS: ${PANEL_ALLOWED_ORIGINS:-}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
       LOG_DIR: /app/logs
       JAVA_OPTS: "-Xms64m -Xmx512m -XX:MaxMetaspaceSize=192m -XX:TrimNativeHeapInterval=15000 -Dfile.encoding=UTF-8 -Duser.timezone=Asia/Shanghai"
     ports:
@@ -39,7 +40,7 @@ services:
       start_period: 60s
 
   frontend:
-    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r1}
+    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r2}
     container_name: vite-frontend
     restart: unless-stopped
     ports:

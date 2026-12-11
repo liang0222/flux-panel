@@ -129,6 +129,8 @@ class SqliteDatasourceUrlTest {
     @Test
     @DisplayName("未知参数会真的打开一个空库——用真实文件复现该行为，防止有人「优化」掉上面的断言")
     void unknownParamReallyOpensEmptyDatabase() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeFalse(System.getProperty("os.name").startsWith("Windows"),
+                "Windows does not support '?' in database filenames");
         java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("flux-sqlite-url");
         java.nio.file.Path db = dir.resolve("guard.db");
 

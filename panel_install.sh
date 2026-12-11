@@ -2,7 +2,7 @@
 # 在面板自己的 Compose 目录运行，使用 Compose v2/v5、Python 3 和 OpenSSL。
 # 优先使用邻接模板；内置同版本模板允许单文件分发。所有来源均校验固定摘要。
 COMPOSE_REPO=liang0222/flux-panel
-COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r1}
+COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r2}
 PANEL_HEALTH_TIMEOUT=${FLUX_PANEL_HEALTH_TIMEOUT:-270}
 
 panel_error() { echo "❌ $*" >&2; return 1; }
@@ -70,7 +70,7 @@ sys.stdout.write(text)
 ' "$variant" <<'FLUX_COMPOSE_TEMPLATE'
 services:
   backend:
-    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r1}
+    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r2}
     # SQLite 统计任务只允许单实例；同一数据卷不得再挂载给其他后端。
     scale: 1
     container_name: springboot-backend
@@ -79,6 +79,7 @@ services:
       DB_PATH: /app/data/gost.db
       JWT_SECRET: ${JWT_SECRET:?请先在 .env 设置随机 JWT_SECRET（openssl rand -hex 32）}
       PANEL_ALLOWED_ORIGINS: ${PANEL_ALLOWED_ORIGINS:-}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
       LOG_DIR: /app/logs
       JAVA_OPTS: "-Xms64m -Xmx512m -XX:MaxMetaspaceSize=192m -XX:TrimNativeHeapInterval=15000 -Dfile.encoding=UTF-8 -Duser.timezone=Asia/Shanghai"
     ports:
@@ -109,7 +110,7 @@ services:
       start_period: 60s
 
   frontend:
-    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r1}
+    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r2}
     container_name: vite-frontend
     restart: unless-stopped
     ports:
@@ -153,9 +154,9 @@ FLUX_COMPOSE_TEMPLATE
 panel_download_compose() {
   local file="$1" variant="$2" name="docker-compose-$2.yml" expected actual url mirror script_dir
   if [[ $variant == v4 ]]; then
-    expected=${FLUX_COMPOSE_SHA256_V4:-1c7c1c1c8153b85f51a4083711d698ca8d9432de253062ea3486148a14280712}
+    expected=${FLUX_COMPOSE_SHA256_V4:-f8cc684ca0069cdea9db9572b4b10e37cd5dd907b90a65dd340e206d925dee0d}
   else
-    expected=${FLUX_COMPOSE_SHA256_V6:-2cd93ffcc78af1ea2660e7eda4579a943bee31c720f8caa1a9253f45acb9f86e}
+    expected=${FLUX_COMPOSE_SHA256_V6:-97e63f12f6ae63ebd3e8490f9c7ed2df814b97b8723c14d6e73b0230d2751e89}
   fi
   [[ $expected =~ ^[0-9a-f]{64}$ && $COMPOSE_REF =~ ^[A-Za-z0-9._/-]+$ ]] ||
     { panel_error 'Compose ref 或 SHA-256 无效。'; return 1; }
@@ -269,7 +270,7 @@ panel_port() {
 }
 
 panel_new_env() {
-  local file="$1" frontend backend secret
+  local file="$1" frontend backend secret initial_password
   read -r -p '前端端口（默认 6366）: ' frontend || return 1
   read -r -p '后端端口（默认 6365）: ' backend || return 1
   frontend=${frontend:-6366}
@@ -280,7 +281,8 @@ panel_new_env() {
   frontend=$((10#$frontend))
   backend=$((10#$backend))
   secret=$(openssl rand -hex 32) && [[ $secret =~ ^[0-9a-f]{64}$ ]] || return 1
-  printf 'JWT_SECRET=%s\nFRONTEND_PORT=%s\nBACKEND_PORT=%s\n' "$secret" "$frontend" "$backend" > "$file"
+  initial_password=$(openssl rand -hex 24) && [[ $initial_password =~ ^[0-9a-f]{48}$ ]] || return 1
+  (umask 077; printf 'JWT_SECRET=%s\nINITIAL_ADMIN_PASSWORD=%s\nFRONTEND_PORT=%s\nBACKEND_PORT=%s\n' "$secret" "$initial_password" "$frontend" "$backend" > "$file")
 }
 
 # 将现有运行容器的已发布端口迁移到新模板。保留 .env 的其他内容；只补旧模板忽略的绑定。

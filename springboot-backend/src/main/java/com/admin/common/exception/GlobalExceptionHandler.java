@@ -2,11 +2,13 @@ package com.admin.common.exception;
 
 import com.admin.common.lang.R;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.ObjectError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 
 @Slf4j
 @RestControllerAdvice
@@ -19,9 +21,9 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(value = MethodArgumentNotValidException.class)
     public R MethodArgumentNotValidException(MethodArgumentNotValidException e) {
         BindingResult result = e.getBindingResult();
-        ObjectError objectError = result.getAllErrors().stream().findFirst().get();
-        log.info("实体校验异常: {}", e.getClass().getName());
-        return R.err(500, objectError.getDefaultMessage());
+        String message = result.getAllErrors().stream().findFirst()
+                .map(ObjectError::getDefaultMessage).orElse("请求参数无效");
+        return R.err(500, message);
     }
 
     // 未授权异常捕获
@@ -31,10 +33,15 @@ public class GlobalExceptionHandler {
         return R.err(401, e.getMessage());
     }
 
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<R> handleResponseStatus(ResponseStatusException e) {
+        return ResponseEntity.status(e.getStatusCode()).body(R.err(e.getStatusCode().value(), e.getReason()));
+    }
+
     @ExceptionHandler(value = Exception.class)
     public R Exception(Exception e){
-        log.info("请求处理异常: {}", e.getClass().getName());
-        return R.err(-2, e.getMessage());
+        log.warn("请求处理失败，异常类型 {}", e.getClass().getName());
+        return R.err(-2, "请求处理失败");
     }
 
 }

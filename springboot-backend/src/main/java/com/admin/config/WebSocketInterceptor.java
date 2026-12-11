@@ -13,7 +13,7 @@ import org.springframework.http.server.ServletServerHttpRequest;
 import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.server.support.HttpSessionHandshakeInterceptor;
 
-import javax.annotation.Resource;
+import jakarta.annotation.Resource;
 import java.net.InetSocketAddress;
 import java.util.Map;
 import java.util.Objects;
@@ -43,6 +43,9 @@ public class WebSocketInterceptor extends HttpSessionHandshakeInterceptor {
         if (Objects.equals(type, "1")) {
             // 不打印 secret 明文：secret 等同节点凭据，写入 stdout 会进入容器日志与 journald。
             log.info("节点握手请求 type: {} - version: {} - IP: {}", type, version, getClientIp(request));
+            String headerSecret = request.getHeaders().getFirst("X-Node-Secret");
+            if (headerSecret != null) secret = headerSecret;
+            if (secret == null || secret.isBlank() || secret.length() > 256) return false;
             Node node = nodeService.getOne(new QueryWrapper<Node>().eq("secret", secret));
             if (node == null) {
                 log.info("节点验证失败：未找到匹配的secret");
@@ -58,7 +61,7 @@ public class WebSocketInterceptor extends HttpSessionHandshakeInterceptor {
             // 不在这里更新状态，等到连接建立后再统一更新
         }else {
             boolean b = JwtUtil.validateToken(secret);
-            if (!b) return false;
+            if (!b || JwtUtil.getRoleIdFromToken(secret) != 0) return false;
             attributes.put("id", JwtUtil.getUserIdFromToken(secret));
         }
         attributes.put("type", type);

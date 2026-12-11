@@ -1,8 +1,8 @@
 package com.admin.common.dto;
 
 import lombok.Data;
-import javax.validation.constraints.NotNull;
-import javax.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Min;
 
 @Data
 public class UserTunnelUpdateDto {
@@ -37,4 +37,4 @@ public class UserTunnelUpdateDto {
      * 限速规则ID（可选，null表示不限速）
      */
     private Integer speedId;
-} 
+}

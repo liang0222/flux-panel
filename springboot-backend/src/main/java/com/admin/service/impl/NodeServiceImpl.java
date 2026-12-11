@@ -12,11 +12,13 @@ import com.admin.mapper.NodeMapper;
 import com.admin.service.*;
 import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import org.springframework.beans.BeanUtils;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
-import javax.annotation.Resource;
+import jakarta.annotation.Resource;
 import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -119,18 +121,24 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
             return R.err("节点不存在");
         }
         ViteConfig viteConfig = viteConfigService.getOne(new QueryWrapper<ViteConfig>().eq("name", "ip"));
-        if (viteConfig == null) return R.err("请先前往网站配置中设置ip");
+        if (viteConfig == null || viteConfig.getValue() == null || viteConfig.getValue().isBlank()) {
+            return R.err("请先前往网站配置中设置面板后端地址");
+        }
         StringBuilder command = new StringBuilder();
-        command.append("curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r1/install.sh")
+        command.append("curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r2/install.sh")
                 .append(" -o ./install.sh && chmod +x ./install.sh && ");
-        String processedServerAddr = GostUtil.processServerAddress(viteConfig.getValue());
+        String address = viteConfig.getValue().strip();
+        String processedServerAddr = address.contains("://") ? address : GostUtil.processServerAddress(address);
         command.append("./install.sh")
-                .append(" -a ").append(processedServerAddr)  // 服务器地址
-                .append(" -s ").append(node.getSecret());    // 节点密钥
+                .append(" -a ").append(quoteShellArgument(processedServerAddr))
+                .append(" -s ").append(quoteShellArgument(node.getSecret()));
         return R.ok(command);
 
     }
 
+    private static String quoteShellArgument(String value) {
+        return "'" + value.replace("'", "'\\''") + "'";
+    }
 
     private Node buildUpdateNode(NodeUpdateDto nodeUpdateDto) {
         validatePortRange(nodeUpdateDto.getPort());

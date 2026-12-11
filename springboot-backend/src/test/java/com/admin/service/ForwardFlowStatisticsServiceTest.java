@@ -1,5 +1,7 @@
 package com.admin.service;
 
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+
 import com.admin.common.dto.ForwardFlowAggregateDto;
 import com.admin.common.dto.ForwardFlowRankItemDto;
 import com.admin.common.dto.ForwardFlowRankingDto;
@@ -60,20 +62,20 @@ class ForwardFlowStatisticsServiceTest {
         service = new ForwardFlowStatisticsServiceImpl(mapper, forwardService, forwardPortService, tunnelService);
 
         when(forwardService.list()).thenReturn(Collections.emptyList());
-        when(forwardPortService.list(any())).thenReturn(Collections.emptyList());
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(Collections.emptyList());
         when(forwardService.listByIds(any())).thenReturn(Collections.emptyList());
         when(tunnelService.listByIds(any())).thenReturn(Collections.emptyList());
         when(mapper.selectLatestByForwardIds(any())).thenReturn(Collections.emptyList());
         when(mapper.selectFlowSumsByRange(anyLong(), anyLong())).thenReturn(Collections.emptyList());
         when(mapper.selectLastCollectTime()).thenReturn(null);
-        when(mapper.insert(any())).thenReturn(1);
+        when(mapper.insert(any(ForwardFlowStatistics.class))).thenReturn(1);
     }
 
     @Test
     @DisplayName("首次采集写入基线记录，不计入历史累计流量")
     void collectFirstSampleWritesBaseline() {
         when(forwardService.list()).thenReturn(List.of(forward(1L, 100L, 50L)));
-        when(forwardPortService.list(any())).thenReturn(List.of(port(1L, 10L, 23333)));
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(List.of(port(1L, 10L, 23333)));
 
         int saved = service.collectStatistics();
 
@@ -101,7 +103,7 @@ class ForwardFlowStatisticsServiceTest {
     @DisplayName("相邻采集按差额写入新增流量")
     void collectSecondSampleWritesDelta() {
         when(forwardService.list()).thenReturn(List.of(forward(1L, 180L, 70L)));
-        when(forwardPortService.list(any())).thenReturn(List.of(port(1L, 10L, 23333)));
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(List.of(port(1L, 10L, 23333)));
         when(mapper.selectLatestByForwardIds(any())).thenReturn(List.of(sample(1L, 100L, 50L)));
 
         int saved = service.collectStatistics();
@@ -121,7 +123,7 @@ class ForwardFlowStatisticsServiceTest {
     @DisplayName("计数器回退时按重置处理，写入非负增量")
     void collectCounterResetWritesCurrentValue() {
         when(forwardService.list()).thenReturn(List.of(forward(1L, 30L, 20L)));
-        when(forwardPortService.list(any())).thenReturn(List.of(port(1L, 10L, 23333)));
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(List.of(port(1L, 10L, 23333)));
         when(mapper.selectLatestByForwardIds(any())).thenReturn(List.of(sample(1L, 1000L, 500L)));
 
         service.collectStatistics();
@@ -141,7 +143,7 @@ class ForwardFlowStatisticsServiceTest {
         old.setCreatedTime(System.currentTimeMillis() - 3L * 24 * 60 * 60 * 1000);
         when(mapper.selectLatestByForwardIds(any())).thenReturn(List.of(old));
         when(forwardService.list()).thenReturn(List.of(forward(1L, 1000L, 0L)));
-        when(forwardPortService.list(any())).thenReturn(List.of(port(1L, 10L, 23333)));
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(List.of(port(1L, 10L, 23333)));
 
         service.collectStatistics();
 
@@ -154,7 +156,7 @@ class ForwardFlowStatisticsServiceTest {
     @DisplayName("无新增流量的端口跳过写入，避免无意义记录")
     void collectSkipsUnchangedForward() {
         when(forwardService.list()).thenReturn(List.of(forward(1L, 100L, 50L), forward(2L, 100L, 50L)));
-        when(forwardPortService.list(any())).thenReturn(List.of(port(1L, 10L, 23333), port(2L, 10L, 23334)));
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(List.of(port(1L, 10L, 23333), port(2L, 10L, 23334)));
         when(mapper.selectLatestByForwardIds(any())).thenReturn(List.of(
                 sample(1L, 100L, 50L),
                 sample(2L, 90L, 40L)
@@ -189,7 +191,7 @@ class ForwardFlowStatisticsServiceTest {
         int saved = service.collectStatistics();
 
         assertEquals(0, saved);
-        verify(mapper, never()).insert(any());
+        verify(mapper, never()).insert(any(ForwardFlowStatistics.class));
     }
 
     @Test
@@ -204,7 +206,7 @@ class ForwardFlowStatisticsServiceTest {
         when(mapper.selectFlowSumsByRange(anyLong(), anyLong())).thenReturn(aggregates);
         when(forwardService.listByIds(any())).thenReturn(List.of(
                 forward(1L, 250L, 250L), forward(2L, 300L, 200L), forward(3L, 10L, 20L)));
-        when(forwardPortService.list(any())).thenReturn(List.of(
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(List.of(
                 port(1L, 10L, 30001), port(2L, 10L, 30002), port(3L, 10L, 30003)));
         when(tunnelService.listByIds(any())).thenReturn(List.of(tunnel(5, "香港")));
         when(mapper.selectLastCollectTime()).thenReturn(now - 60_000L);
@@ -270,7 +272,7 @@ class ForwardFlowStatisticsServiceTest {
         ));
         when(forwardService.listByIds(any())).thenReturn(List.of(
                 forward(1L, 0L, 0L), forward(2L, 10L, 5L)));
-        when(forwardPortService.list(any())).thenReturn(List.of(
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(List.of(
                 port(1L, 10L, 30001), port(2L, 10L, 30002)));
 
         ForwardFlowRankingDto ranking = service.getRanking(FlowStatisticsRange.TODAY, now, SHANGHAI);
@@ -288,7 +290,7 @@ class ForwardFlowStatisticsServiceTest {
         long now = fixedNow();
         when(mapper.selectFlowSumsByRange(anyLong(), anyLong())).thenReturn(List.of(aggregate(1L, 10L, 10L)));
         when(forwardService.listByIds(any())).thenReturn(List.of(forward(1L, 10L, 10L)));
-        when(forwardPortService.list(any())).thenReturn(List.of(
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(List.of(
                 port(1L, 10L, 30001), port(1L, 11L, 30002)));
 
         ForwardFlowRankingDto ranking = service.getRanking(FlowStatisticsRange.LAST_3_DAYS, now, SHANGHAI);

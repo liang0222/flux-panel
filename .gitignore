@@ -100,6 +100,7 @@ buildNumber.properties
 
 # Spring Boot
 *.jar
+!android-app/gradle/wrapper/gradle-wrapper.jar
 *.war
 *.nar
 *.ear

@@ -15,11 +15,13 @@ import (
 	"github.com/go-gost/core/observer/stats"
 	"github.com/go-gost/x/config"
 	"github.com/go-gost/x/internal/util/crypto"
+	"github.com/go-gost/x/internal/util/panelurl"
 	"github.com/go-gost/x/registry"
 )
 
 var httpReportURL string
 var configReportURL string
+var nodeReportSecret string
 var httpAESCrypto *crypto.AESCrypto // 新增：HTTP上报加密器
 
 // 复用同一个 http.Client / Transport：
@@ -28,7 +30,8 @@ var httpAESCrypto *crypto.AESCrypto // 新增：HTTP上报加密器
 // 空闲连接上限。改为包级单例后，连接可稳定复用，减少每 5 秒一次的临时对象。
 var (
 	trafficReportClient = &http.Client{
-		Timeout: 5 * time.Second,
+		Timeout:       5 * time.Second,
+		CheckRedirect: rejectReportRedirect,
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			MaxIdleConns:          16,
@@ -39,7 +42,8 @@ var (
 		},
 	}
 	configReportClient = &http.Client{
-		Timeout: 10 * time.Second, // 配置上报可以稍长一些
+		Timeout:       10 * time.Second, // 配置上报可以稍长一些
+		CheckRedirect: rejectReportRedirect,
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			MaxIdleConns:          8,
@@ -51,6 +55,10 @@ var (
 	}
 )
 
+func rejectReportRedirect(_ *http.Request, _ []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
 // TrafficReportItem 流量报告项（压缩格式）
 type TrafficReportItem struct {
 	N string `json:"n"` // 服务名（name缩写）
@@ -59,10 +67,24 @@ type TrafficReportItem struct {
 }
 
 func SetHTTPReportURL(addr string, secret string) {
-	q := url.Values{"secret": {secret}}.Encode()
-	httpReportURL = (&url.URL{Scheme: "http", Host: addr, Path: "/flow/upload", RawQuery: q}).String()
-	configReportURL = (&url.URL{Scheme: "http", Host: addr, Path: "/flow/config", RawQuery: q}).String()
-	httpAESCrypto, _ = crypto.NewAESCrypto(secret)
+	trafficURL, err := panelurl.Endpoint(addr, "flow/upload", false)
+	if err != nil {
+		fmt.Printf("无法配置节点上报: %v\n", err)
+		return
+	}
+	configURL, _ := panelurl.Endpoint(addr, "flow/config", false)
+	httpReportURL = trafficURL.String()
+	configReportURL = configURL.String()
+	nodeReportSecret = secret
+
+	// 创建 AES 加密器
+	httpAESCrypto, err = crypto.NewAESCrypto(secret)
+	if err != nil {
+		fmt.Printf("❌ 创建 HTTP AES 加密器失败: %v\n", err)
+		httpAESCrypto = nil
+	} else {
+		fmt.Printf("🔐 HTTP AES 加密器创建成功\n")
+	}
 }
 
 func reportRequestError(err error) error {
@@ -111,6 +133,7 @@ func sendBatchTrafficReport(ctx context.Context, batchID string, reportItems []T
 	}
 
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Node-Secret", nodeReportSecret)
 	req.Header.Set("User-Agent", "GOST-Traffic-Reporter/1.0")
 	req.Header.Set("X-Flow-Batch-Id", batchID)
 
@@ -182,6 +205,7 @@ func sendConfigReport(ctx context.Context) (bool, error) {
 	}
 
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Node-Secret", nodeReportSecret)
 	req.Header.Set("User-Agent", "Config-Reporter/1.0")
 
 	client := configReportClient

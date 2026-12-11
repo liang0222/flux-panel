@@ -3,12 +3,11 @@ package com.admin.controller;
 
 import com.admin.common.aop.LogAnnotation;
 import com.admin.common.lang.R;
-import javax.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletResponse;
 
-import com.admin.common.utils.Md5Util;
+import com.admin.common.utils.PasswordHash;
 import com.admin.entity.User;
 import com.admin.entity.UserTunnel;
-import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.web.bind.annotation.*;
 
@@ -25,11 +24,7 @@ public class OpenApiController extends BaseController {
             @RequestParam("pwd") String pwd,
             @RequestParam(value = "tunnel", required = false, defaultValue = "-1") String tunnel,
             HttpServletResponse response) {
-        JSONObject result = new JSONObject();
-        result.put("upload", 0);
-        result.put("download", 0);
-        result.put("total", 0);
-        result.put("expire", 0);
+        response.setHeader("Cache-Control", "no-store");
         // 校验 user 是否为空
         if (user == null || user.isEmpty()) {
             return R.err("用户不能为空");
@@ -39,12 +34,8 @@ public class OpenApiController extends BaseController {
         }
 
         User userInfo = userService.getOne(new QueryWrapper<User>().eq("user", user));
-        if (userInfo == null) {
-            return R.err("鉴权失败");
-        }
-
-        String pwdMd5 = Md5Util.md5(pwd);
-        if (!Objects.equals(pwdMd5, userInfo.getPwd())) {
+        if (userInfo == null || !Objects.equals(userInfo.getStatus(), 1)
+                || !PasswordHash.matches(pwd, userInfo.getPwd())) {
             return R.err("鉴权失败");
         }
 
@@ -59,9 +50,17 @@ public class OpenApiController extends BaseController {
                     userInfo.getExpTime() / 1000
             );
         } else {
-            UserTunnel tunnelInfo = userTunnelService.getById(tunnel);
-            if (tunnelInfo == null) return R.err("隧道不存在");
-            if (!tunnelInfo.getUserId().toString().equals(userInfo.getId().toString())) return R.err("隧道不存在");
+            int tunnelId;
+            try {
+                tunnelId = Integer.parseInt(tunnel);
+            } catch (NumberFormatException e) {
+                return R.err("隧道不存在");
+            }
+            UserTunnel tunnelInfo = userTunnelService.getById(tunnelId);
+            if (tunnelInfo == null || tunnelInfo.getUserId() == null
+                    || !Objects.equals(tunnelInfo.getUserId().longValue(), userInfo.getId())) {
+                return R.err("隧道不存在");
+            }
             headerValue = buildSubscriptionHeader(
                     tunnelInfo.getOutFlow(),
                     tunnelInfo.getInFlow(),

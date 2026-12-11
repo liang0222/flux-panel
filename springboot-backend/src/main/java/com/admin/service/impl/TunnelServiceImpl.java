@@ -13,13 +13,14 @@ import com.admin.service.*;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import lombok.extern.slf4j.Slf4j;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import lombok.Data;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 
-import javax.annotation.Resource;
+import jakarta.annotation.Resource;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -55,7 +56,7 @@ public class TunnelServiceImpl extends ServiceImpl<TunnelMapper, Tunnel> impleme
     @Override
     public R createTunnel(TunnelDto tunnelDto) {
 
-        int count = this.count(new QueryWrapper<Tunnel>().eq("name", tunnelDto.getName()));
+        long count = this.count(new QueryWrapper<Tunnel>().eq("name", tunnelDto.getName()));
         if (count > 0) return R.err("隧道名称重复");
         if (tunnelDto.getType() == 2 && tunnelDto.getOutNodeId() == null) return R.err("出口不能为空");
 

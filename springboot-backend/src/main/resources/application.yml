@@ -90,8 +90,8 @@ server:
   error:
     whitelabel:
       enabled: false
-    include-message: always
-    include-binding-errors: always
+    include-message: never
+    include-binding-errors: never
 
 mybatis-plus:
   mapper-locations: classpath*:/mapper/**Mapper.xml

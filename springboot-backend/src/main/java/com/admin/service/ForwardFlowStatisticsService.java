@@ -3,7 +3,7 @@ package com.admin.service;
 import com.admin.common.dto.ForwardFlowRankingDto;
 import com.admin.common.utils.FlowStatisticsRange;
 import com.admin.entity.ForwardFlowStatistics;
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 
 import java.time.ZoneId;
 

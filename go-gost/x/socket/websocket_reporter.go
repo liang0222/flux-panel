@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/go-gost/x/config"
 	"github.com/go-gost/x/internal/util/crypto"
+	"github.com/go-gost/x/internal/util/panelurl"
 	"github.com/go-gost/x/service"
 	"github.com/gorilla/websocket"
 	"github.com/shirou/gopsutil/v3/cpu"
@@ -88,6 +90,7 @@ type TcpPingResponse struct {
 
 type WebSocketReporter struct {
 	url            string
+	secret         string
 	configured     bool
 	nodeConfigPath string
 	persistPath    string
@@ -110,7 +113,7 @@ func NewWebSocketReporter(serverURL, secret string) *WebSocketReporter {
 	ctx, cancel := context.WithCancel(context.Background())
 	aesCrypto, _ := crypto.NewAESCrypto(secret)
 	return &WebSocketReporter{
-		url: serverURL, reconnectTime: 5 * time.Second, pingInterval: 2 * time.Second,
+		url: serverURL, secret: secret, reconnectTime: 5 * time.Second, pingInterval: 2 * time.Second,
 		ctx: ctx, cancel: cancel, aesCrypto: aesCrypto,
 		nodeConfigPath: "config.json", persistPath: "gost.json",
 	}
@@ -156,7 +159,9 @@ func (w *WebSocketReporter) connect() (*websocket.Conn, error) {
 	}
 	dialer := *websocket.DefaultDialer
 	dialer.HandshakeTimeout = 10 * time.Second
-	conn, resp, err := dialer.DialContext(w.ctx, endpoint, nil)
+	header := make(http.Header)
+	header.Set("X-Node-Secret", w.secret)
+	conn, resp, err := dialer.DialContext(w.ctx, endpoint, header)
 	if err != nil && resp != nil {
 		resp.Body.Close()
 	}
@@ -811,8 +816,11 @@ func getMemoryInfo() MemoryInfo {
 
 // StartWebSocketReporterWithConfig 使用配置字段启动WebSocket报告器
 func StartWebSocketReporterWithConfig(addr, secret string, http, tls, socks int, version string, paths ...string) *WebSocketReporter {
-	u := url.URL{Scheme: "ws", Host: addr, Path: "/system-info"}
-	u.RawQuery = url.Values{"type": {"1"}, "secret": {secret}, "version": {version}}.Encode()
+	u, err := panelurl.Endpoint(addr, "system-info", true)
+	if err != nil {
+		return nil
+	}
+	u.RawQuery = url.Values{"type": {"1"}, "version": {version}}.Encode()
 	reporter := NewWebSocketReporter(u.String(), secret)
 	reporter.configured = true
 	if len(paths) > 0 {

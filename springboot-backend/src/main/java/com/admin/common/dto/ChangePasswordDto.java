@@ -2,7 +2,7 @@ package com.admin.common.dto;
 
 import lombok.Data;
 
-import javax.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotBlank;
 
 @Data
 public class ChangePasswordDto {
@@ -18,4 +18,4 @@ public class ChangePasswordDto {
 
     @NotBlank(message = "确认密码不能为空")
     private String confirmPassword;
-} 
+}

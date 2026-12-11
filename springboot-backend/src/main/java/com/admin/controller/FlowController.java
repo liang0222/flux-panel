@@ -21,13 +21,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 import lombok.extern.slf4j.Slf4j;
 
-import javax.annotation.Resource;
+import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -69,6 +73,7 @@ public class FlowController extends BaseController {
     private static final String DEFAULT_USER_TUNNEL_ID = "0";
     private static final BigInteger BYTES_TO_GB = BigInteger.ONE.shiftLeft(30);
     static final String BATCH_ID_HEADER = "X-Flow-Batch-Id";
+    private static final int MAX_REPORT_BYTES = 4 * 1024 * 1024;
     private static final Pattern BATCH_ID_PATTERN = Pattern.compile(
             "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
     private static final Pattern SERVICE_ID_PATTERN = Pattern.compile("0|[1-9][0-9]*");
@@ -138,10 +143,18 @@ public class FlowController extends BaseController {
 
     @PostMapping("/config")
     @LogAnnotation
-    public String config(@RequestBody String rawData, String secret) {
-        Node node = nodeService.getOne(new QueryWrapper<Node>().eq("secret", secret));
-        if (node == null) return SUCCESS_RESPONSE;
+    public String config(HttpServletRequest request,
+                         @RequestHeader(value = "X-Node-Secret", required = false) String headerSecret,
+                         @RequestParam(value = "secret", required = false) String querySecret) {
+        String secret = reportSecret(headerSecret, querySecret);
+        return config(readReport(request), secret);
+    }
 
+    String config(String rawData, String secret) {
+        Node node = nodeService.getOne(new QueryWrapper<Node>().eq("secret", secret));
+        if (node == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid flow node");
+        }
         try {
             // 尝试解密数据
             String decryptedData = decryptIfNeeded(rawData, secret);
@@ -165,24 +178,47 @@ public class FlowController extends BaseController {
         return "test";
     }
 
-    /**
-     * 处理流量数据上报
-     *
-     * @param rawData 原始数据（可能是加密的）
-     * @param secret  节点密钥
-     * @return 处理结果
-     */
     @RequestMapping("/upload")
     @LogAnnotation
-    public ResponseEntity<String> uploadFlowData(@RequestBody String rawData, String secret,
+    public ResponseEntity<String> uploadFlowData(HttpServletRequest request,
+                                                  @RequestHeader(value = "X-Node-Secret", required = false) String headerSecret,
+                                                  @RequestParam(value = "secret", required = false) String querySecret,
                                                   @RequestHeader(value = BATCH_ID_HEADER, required = false) String batchId) {
+        String secret = reportSecret(headerSecret, querySecret);
+        return uploadFlowData(readReport(request), secret, batchId);
+    }
+
+    private static String reportSecret(String headerSecret, String querySecret) {
+        String secret = headerSecret != null ? headerSecret : querySecret;
+        if (secret == null || secret.isBlank() || secret.length() > 256) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid flow node");
+        }
+        return secret;
+    }
+
+    private static String readReport(HttpServletRequest request) {
+        if (request.getContentLengthLong() > MAX_REPORT_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "flow report too large");
+        }
+        try {
+            byte[] body = request.getInputStream().readNBytes(MAX_REPORT_BYTES + 1);
+            if (body.length > MAX_REPORT_BYTES) {
+                throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "flow report too large");
+            }
+            return new String(body, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "cannot read flow report", e);
+        }
+    }
+
+    public ResponseEntity<String> uploadFlowData(String rawData, String secret, String batchId) {
         final BatchContext batch;
         try {
             // 无批次 ID 的旧节点沿用原鉴权与 ACK。新协议由验证后的节点主键确定去重范围。
             Node node = batchId == null ? null : nodeService.getOne(new QueryWrapper<Node>()
                     .select("id").eq("secret", secret));
             if (batchId == null && !isValidNode(secret)) {
-                return ResponseEntity.ok(SUCCESS_RESPONSE);
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("invalid flow node");
             }
             if (batchId != null && node == null) {
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("invalid flow node");
@@ -470,7 +506,7 @@ public class FlowController extends BaseController {
         flushDeltas(userTunnelService, batch.tunnelDeltas);
     }
 
-    private <T> void flushDeltas(com.baomidou.mybatisplus.extension.service.IService<T> service,
+    private <T> void flushDeltas(com.baomidou.mybatisplus.spring.service.IService<T> service,
                                  Map<String, long[]> deltas) {
         for (Map.Entry<String, long[]> entry : deltas.entrySet()) {
             long in = entry.getValue()[0];
@@ -652,7 +688,8 @@ public class FlowController extends BaseController {
 
     private String[] parseServiceName(String serviceName) {
         String[] ids = serviceName.split("_", -1);
-        if (ids.length != 3 || !SERVICE_ID_PATTERN.matcher(ids[0]).matches()
+        boolean hasTransportSuffix = ids.length == 4 && (ids[3].equals("tcp") || ids[3].equals("udp"));
+        if ((ids.length != 3 && !hasTransportSuffix) || !SERVICE_ID_PATTERN.matcher(ids[0]).matches()
                 || !SERVICE_ID_PATTERN.matcher(ids[1]).matches() || !SERVICE_ID_PATTERN.matcher(ids[2]).matches()) {
             return null;
         }

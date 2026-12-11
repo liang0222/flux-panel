@@ -15,7 +15,7 @@ import com.admin.service.ForwardPortService;
 import com.admin.service.ForwardService;
 import com.admin.service.TunnelService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -83,9 +83,9 @@ public class ForwardFlowStatisticsServiceImpl
     public synchronized int collectStatistics() {
         long now = System.currentTimeMillis();
         List<Forward> forwards = forwardService.list();
-        this.lastCollectTime = now;
 
         if (forwards == null || forwards.isEmpty()) {
+            this.lastCollectTime = now;
             log.info("端口流量采集完成：暂无端口转发");
             return 0;
         }
@@ -136,6 +136,7 @@ public class ForwardFlowStatisticsServiceImpl
         for (ForwardFlowStatistics record : records) {
             saved += forwardFlowStatisticsMapper.insert(record);
         }
+        this.lastCollectTime = now;
 
         log.info("端口流量采集完成：转发 {} 条，写入 {} 条，跳过 {} 条（无新增流量）",
                 forwards.size(), saved, skipped);

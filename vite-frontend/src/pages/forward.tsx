@@ -1246,12 +1246,10 @@ export default function ForwardPage() {
           <div className="space-y-2">
             {/* 地址信息 */}
             <div className="space-y-1">
-              <div 
-                className={`cursor-pointer px-2 py-1 bg-default-50 dark:bg-default-100/50 rounded border border-default-200 dark:border-default-300 transition-colors duration-200 ${
+              <button type="button"
+                className={`block w-full text-left cursor-pointer px-2 py-1 bg-default-50 dark:bg-default-100/50 rounded border border-default-200 dark:border-default-300 transition-colors duration-200 ${
                   hasMultipleAddresses(forward.inIp) ? 'hover:bg-default-100 dark:hover:bg-default-200/50' : ''
                 }`}
-                role="button"
-                tabIndex={0}
                 onClick={() => showAddressModal(forward.inIp, forward.inPort, '入口端口')}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
@@ -1274,14 +1272,12 @@ export default function ForwardPage() {
                     </svg>
                   )}
                 </div>
-              </div>
+              </button>
               
-              <div 
-                className={`cursor-pointer px-2 py-1 bg-default-50 dark:bg-default-100/50 rounded border border-default-200 dark:border-default-300 transition-colors duration-200 ${
+              <button type="button"
+                className={`block w-full text-left cursor-pointer px-2 py-1 bg-default-50 dark:bg-default-100/50 rounded border border-default-200 dark:border-default-300 transition-colors duration-200 ${
                   hasMultipleAddresses(forward.remoteAddr) ? 'hover:bg-default-100 dark:hover:bg-default-200/50' : ''
                 }`}
-                role="button"
-                tabIndex={0}
                 onClick={() => showAddressModal(forward.remoteAddr, null, '目标地址')}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
@@ -1304,7 +1300,7 @@ export default function ForwardPage() {
                     </svg>
                   )}
                 </div>
-              </div>
+              </button>
             </div>
 
             {/* 统计信息 */}
@@ -1721,7 +1717,7 @@ export default function ForwardPage() {
                 </ModalHeader>
                 <ModalBody>
                   <p className="text-default-600">
-                    确定要删除转发 <span className="font-semibold text-foreground">&quot;{forwardToDelete?.name}&quot;</span> 吗？
+                    确定要删除转发 <span className="font-semibold text-foreground">“{forwardToDelete?.name}”</span> 吗？
                   </p>
                   <p className="text-small text-default-500 mt-2">
                     此操作无法撤销，删除后该转发将永久消失。
@@ -2415,4 +2411,4 @@ export default function ForwardPage() {
       </div>
     
   );
-} 
+}

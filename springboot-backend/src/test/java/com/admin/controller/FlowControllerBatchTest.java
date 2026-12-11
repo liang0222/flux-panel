@@ -321,13 +321,13 @@ class FlowControllerBatchTest {
     }
 
     @Test
-    @DisplayName("密钥不存在时直接忽略上报")
-    void ignoresUnknownSecret() {
+    @DisplayName("密钥不存在时拒绝上报")
+    void rejectsUnknownSecret() {
         when(nodeService.existsBySecret(anyString())).thenReturn(false);
 
-        String result = controller.uploadFlowData(body("1_2_5"), "bad-secret");
+        var result = controller.uploadFlowData(body("1_2_5"), "bad-secret", null);
 
-        assertEquals("ok", result);
+        assertEquals(401, result.getStatusCode().value());
         verify(forwardService, never()).update(any(), any());
         verify(forwardService, never()).getById(anyString());
     }

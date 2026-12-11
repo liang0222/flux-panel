@@ -1,5 +1,7 @@
 package com.admin.service;
 
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+
 import com.admin.common.dto.FlowRateDto;
 import com.admin.common.dto.FlowRateTopDto;
 import com.admin.common.utils.RealtimeFlowTracker;
@@ -46,7 +48,7 @@ class FlowRateServiceTest {
         when(tracker.currentRates(any())).thenReturn(Collections.emptyList());
         when(tracker.lastReportTime()).thenReturn(1_700_000_000_000L);
         when(forwardService.listByIds(anyList())).thenReturn(Collections.emptyList());
-        when(forwardPortService.list(any())).thenReturn(Collections.emptyList());
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(Collections.emptyList());
     }
 
     @Test
@@ -57,7 +59,7 @@ class FlowRateServiceTest {
                 new RealtimeFlowTracker.ForwardRate(2L, 20, "user2", 50L, 10L)
         ));
         when(forwardService.listByIds(anyList())).thenReturn(List.of(forward(1L, "香港-01"), forward(2L, "日本-02")));
-        when(forwardPortService.list(any())).thenReturn(List.of(port(1L, 23333), port(2L, 24444)));
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(List.of(port(1L, 23333), port(2L, 24444)));
 
         FlowRateDto dto = flowRateService.getCurrentRate(1, true);
 
@@ -151,7 +153,7 @@ class FlowRateServiceTest {
             ports.add(port((long) i, 20000 + i));
         }
         when(forwardService.listByIds(anyList())).thenReturn(forwards);
-        when(forwardPortService.list(any())).thenReturn(ports);
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(ports);
 
         FlowRateDto dto = flowRateService.getCurrentRate(1, true);
 
@@ -167,7 +169,7 @@ class FlowRateServiceTest {
         assertTrue(dto.getTopForwards().stream().noneMatch(item -> item.getForwardId() > 10));
         // 批量查询：转发与端口各一次，不随条数增长
         verify(forwardService, times(1)).listByIds(anyList());
-        verify(forwardPortService, times(1)).list(any());
+        verify(forwardPortService, times(1)).list(any(Wrapper.class));
     }
 
     @Test
@@ -176,7 +178,7 @@ class FlowRateServiceTest {
         when(tracker.currentRates(null)).thenReturn(List.of(
                 new RealtimeFlowTracker.ForwardRate(1L, 10, "user1", 100L, 20L)));
         when(forwardService.listByIds(anyList())).thenReturn(List.of(forward(1L, "多端口转发")));
-        when(forwardPortService.list(any())).thenReturn(List.of(port(1L, 30001), port(1L, 30002)));
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(List.of(port(1L, 30001), port(1L, 30002)));
 
         FlowRateDto dto = flowRateService.getCurrentRate(1, true);
 

@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -48,6 +49,9 @@ class FlowRateIntegrationTest {
     @Autowired
     private NodeService nodeService;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
     @Test
     @DisplayName("节点上报后实时速率可查，且按用户隔离")
     void uploadThenQueryRealtimeRate() throws Exception {
@@ -60,9 +64,17 @@ class FlowRateIntegrationTest {
         node.setCreatedTime(System.currentTimeMillis());
         node.setUpdatedTime(System.currentTimeMillis());
         nodeService.save(node);
+        jdbc.update("INSERT INTO user (id, user, pwd, role_id, exp_time, flow, flow_reset_time, num, created_time, status) "
+                + "VALUES (9001, 'rate-owner', 'fixture', 1, 9999999999999, 100, 1, 10, 1, 1)");
+        createForward(9101, 9001, node.getId());
+        jdbc.update("INSERT INTO user_tunnel (id, user_id, tunnel_id, num, flow, flow_reset_time, exp_time, status) "
+                + "VALUES (9001, 9001, 9101, 10, 100, 1, 9999999999999, 1)");
 
         // 节点上报：入站 1000、出站 200（服务名：转发_用户_用户隧道）
-        upload("rate-test-node-secret", "[{\"n\":\"9101_9001_0\",\"d\":1000,\"u\":200}]");
+        String firstBatch = "[{\"n\":\"9101_9001_9001_tcp\",\"d\":1000,\"u\":200}]";
+        String batchId = UUID.randomUUID().toString();
+        upload("rate-test-node-secret", firstBatch, batchId);
+        upload("rate-test-node-secret", firstBatch, batchId);
 
         String adminToken = JwtUtil.generateToken(user(1L, 0));
         String selfToken = JwtUtil.generateToken(user(9001L, 1));
@@ -79,7 +91,7 @@ class FlowRateIntegrationTest {
         assertNotNull(self.getLong("sampleTime"));
         JSONObject topForward = self.getJSONObject("topForward");
         assertEquals(9101L, topForward.getLongValue("forwardId"));
-        assertEquals("转发#9101", topForward.getString("forwardName"));
+        assertEquals("测试转发", topForward.getString("forwardName"));
         assertTrue(self.get("topUser") == null);
 
         // 管理员看全部，至少包含刚才的 120 B/s
@@ -95,13 +107,15 @@ class FlowRateIntegrationTest {
         assertEquals(0L, other.getLongValue("totalRate"));
         assertEquals(0, other.getIntValue("activeForwardCount"));
         assertTrue(other.get("topForward") == null);
+        assertTrue(other.get("sampleTime") == null);
 
         // 同一窗口内再次上报，速率累加：(1000+500 + 200+100)/10 = 180 B/s
-        upload("rate-test-node-secret", "[{\"n\":\"9101_9001_0\",\"d\":500,\"u\":100}]");
+        upload("rate-test-node-secret", "[{\"n\":\"9101_9001_9001_udp\",\"d\":500,\"u\":100}]");
         JSONObject afterSecond = callCurrentRate(selfToken);
         assertEquals(180L, afterSecond.getLongValue("totalRate"));
         assertEquals(150L, afterSecond.getLongValue("inRate"));
         assertEquals(30L, afterSecond.getLongValue("outRate"));
+        assertEquals(1500L, jdbc.queryForObject("SELECT in_flow FROM forward WHERE id = 9101", Long.class));
     }
 
     @Test
@@ -116,6 +130,7 @@ class FlowRateIntegrationTest {
         node.setCreatedTime(System.currentTimeMillis());
         node.setUpdatedTime(System.currentTimeMillis());
         nodeService.save(node);
+        createForward(9401, 1, node.getId());
 
         // 服务名中的用户ID为管理员（1），模拟管理员自建转发的上报
         upload("rate-admin-own-secret", "[{\"n\":\"9401_1_0\",\"d\":30000,\"u\":10000}]");
@@ -148,7 +163,9 @@ class FlowRateIntegrationTest {
     @Test
     @DisplayName("非法节点密钥上报被忽略，不产生速率")
     void invalidSecretIsIgnored() throws Exception {
-        upload("not-exists-secret", "[{\"n\":\"9201_9002_0\",\"d\":9999,\"u\":9999}]");
+        mockMvc.perform(post("/flow/upload").header("X-Node-Secret", "not-exists-secret")
+                        .contentType(MediaType.APPLICATION_JSON).content("[]"))
+                .andExpect(status().isUnauthorized());
         JSONObject data = callCurrentRate(JwtUtil.generateToken(user(9002L, 1)));
         assertEquals(0L, data.getLongValue("totalRate"));
     }
@@ -159,6 +176,20 @@ class FlowRateIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk());
+    }
+
+    private void upload(String secret, String body, String batchId) throws Exception {
+        mockMvc.perform(post("/flow/upload").header("X-Node-Secret", secret).header("X-Flow-Batch-Id", batchId)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+    }
+
+    private void createForward(long id, long owner, long nodeId) {
+        jdbc.update("INSERT INTO tunnel (id, name, type, flow, created_time, updated_time, status) "
+                + "VALUES (?, '测试隧道', 1, 1, 1, 1, 1)", id);
+        jdbc.update("INSERT INTO forward (id, user_id, user_name, name, tunnel_id, remote_addr, created_time, updated_time, status) "
+                + "VALUES (?, ?, 'test', '测试转发', ?, '127.0.0.1:80', 1, 1, 1)", id, owner, id);
+        jdbc.update("INSERT INTO forward_port (forward_id, node_id, port) VALUES (?, ?, 8010)", id, nodeId);
     }
 
     private JSONObject callCurrentRate(String token) throws Exception {

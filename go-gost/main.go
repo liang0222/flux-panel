@@ -158,6 +158,9 @@ func main() {
 	logger.SetDefault(xlogger.WrapDefault(log))
 
 	wsReporter := socket.StartWebSocketReporterWithConfig(config.Addr, config.Secret, config.Http, config.Tls, config.Socks, "2.0.2", nodePath, persistPath)
+	if wsReporter == nil {
+		logger.Default().Fatal("invalid panel address")
+	}
 	defer wsReporter.Stop()
 	service.SetHTTPReportURL(config.Addr, config.Secret)
 

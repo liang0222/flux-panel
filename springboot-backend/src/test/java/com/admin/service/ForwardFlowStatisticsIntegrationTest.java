@@ -1,5 +1,7 @@
 package com.admin.service;
 
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+
 import com.admin.common.dto.ForwardFlowRankItemDto;
 import com.admin.common.dto.ForwardFlowRankingDto;
 import com.admin.common.utils.FlowStatisticsRange;
@@ -85,7 +87,7 @@ class ForwardFlowStatisticsIntegrationTest {
     @Test
     @DisplayName("采集、区间聚合、排序、清理与重启后可查询")
     void collectAggregateAndPersist() {
-        when(forwardPortService.list(any())).thenReturn(List.of(port(1001L, 10L, 25555)));
+        when(forwardPortService.list(any(Wrapper.class))).thenReturn(List.of(port(1001L, 10L, 25555)));
         when(forwardService.listByIds(any())).thenReturn(Collections.emptyList());
         when(tunnelService.listByIds(any())).thenReturn(Collections.emptyList());
 

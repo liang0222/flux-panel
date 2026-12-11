@@ -98,18 +98,19 @@ func (l *wtListener) Init(md md.Metadata) (err error) {
 				quic.Version2,
 			},
 		*/
-		MaxIncomingStreams: int64(l.md.maxStreams),
-		Allow0RTT:          true,
+		MaxIncomingStreams:               int64(l.md.maxStreams),
+		EnableDatagrams:                  true,
+		EnableStreamResetPartialDelivery: true,
 	}
 	l.srv = &wt.Server{
-		H3: http3.Server{
+		H3: &http3.Server{
 			Addr:       l.options.Addr,
 			TLSConfig:  l.options.TLSConfig,
 			QUICConfig: quicCfg,
 			Handler:    mux,
 		},
-		CheckOrigin: func(r *http.Request) bool { return true },
 	}
+	wt.ConfigureHTTP3Server(l.srv.H3)
 
 	l.cqueue = make(chan net.Conn, l.md.backlog)
 	l.errChan = make(chan error, 1)
@@ -182,7 +183,7 @@ func (l *wtListener) mux(s *wt.Session, log logger.Logger) (err error) {
 	}()
 
 	for {
-		var stream wt.Stream
+		var stream *wt.Stream
 		stream, err = s.AcceptStream(s.Context())
 		if err != nil {
 			log.Errorf("accept stream: %v", err)
@@ -193,7 +194,7 @@ func (l *wtListener) mux(s *wt.Session, log logger.Logger) (err error) {
 		case l.cqueue <- wt_util.Conn(s, stream):
 		default:
 			stream.Close()
-			l.logger.Warnf("connection queue is full, stream %v discarded", stream.StreamID())
+			l.logger.Warn("connection queue is full, stream discarded")
 		}
 	}
 }
