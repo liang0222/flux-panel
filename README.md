@@ -39,21 +39,21 @@
 
 ## 部署流程
 
-面板镜像和 Linux 节点均使用 `2.0.7-beta-r5`，支持 `amd64` 和 `arm64`。已有部署请先备份配置和 SQLite，再升级面板并验证健康状态，最后分批升级节点。
+面板镜像和 Linux 节点均使用 `2.0.7-beta-r6`，支持 `amd64` 和 `arm64`。已有部署请先备份配置和 SQLite，再升级面板并验证健康状态，最后分批升级节点。
 
 ### 面板端
 
-首次安装请在准备存放部署配置的空目录执行。升级时请在原 `docker-compose.yml` 和 `.env` 所在目录执行，并选择「更新」。
+#### 首次安装
 
-在 Debian 或 Ubuntu 上以 root 运行，脚本会安装缺少的 Docker、Python 3 和 OpenSSL。系统 Compose 缺失或功能不足时，脚本会下载并校验本次操作所需的 Compose。
+在 Debian 或 Ubuntu 服务器上，以 root 进入存放面板配置的空目录。用下面的命令安装，选 `1`，两个端口提示直接回车即可。脚本会自动补齐缺少的依赖。
 
 ```bash
-curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r5/panel_install.sh -o panel_install.sh && bash panel_install.sh
+curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r6/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
 ```
 
-- 面板默认监听服务器本机 `http://127.0.0.1:6366`。远程访问见下方说明。
-- 后端默认绑定 `127.0.0.1:6365`。独立节点需要从可信内网或 VPN 访问后端，按需调整监听地址和防火墙来源。当前节点安装器使用 HTTP 检查并接入后端。
-- 面板镜像为 `docker.io/ahmadplayz721/flux-panel-backend:2.0.7-beta-r5` 和 `docker.io/ahmadplayz721/flux-panel-frontend:2.0.7-beta-r5`。手动 Compose 安装、IPv6、备份和回滚见[部署指南](deploy/README.md)。
+安装完成后打开 `http://服务器IP:6366/`。如果改过前端端口，用实际端口替换 `6366`。防火墙或云安全组有入站限制时，只需允许访问来源连接前端端口。后端默认继续监听本机 `127.0.0.1:6365`。
+
+`FLUX_PANEL_PUBLIC=1` 允许通过服务器 IPv4 访问前端。用 HTTPS 反代或只需本机访问时，命令末尾使用 `bash panel_install.sh` 即可，前端会监听 `127.0.0.1`。长期公网使用请配置 HTTPS。
 
 #### 首次登录
 
@@ -65,9 +65,14 @@ sed -n 's/^INITIAL_ADMIN_PASSWORD=//p' .env
 
 使用输出的密码登录后，在面板内修改密码。沿用旧 SQLite 数据库时，继续使用原管理员账号和密码。`.env` 中的初始密码只用于创建首个管理员。
 
-#### 通过服务器 IP 远程访问
+#### 升级已有面板
 
-长期公网使用请配置 HTTPS 反向代理。需要临时通过 HTTP 直连时，在 `panel_install.sh`、`docker-compose.yml` 和 `.env` 所在的安装目录执行下面这段命令。脚本核验容器归属，只重建前端服务，并保存 IPv4 监听地址。
+进入原 `docker-compose.yml` 和 `.env` 所在目录，用上面的命令下载新版脚本并选 `2`。更新保留已有端口、监听地址和数据。手动部署、IPv6、备份和回滚见[部署指南](deploy/README.md)。
+
+<details>
+<summary>已有面板仅监听本机时，开放前端 IP 访问</summary>
+
+在 `panel_install.sh`、`docker-compose.yml` 和 `.env` 所在的安装目录执行。命令会核验容器归属，只重建前端，并保存 IPv4 监听地址。
 
 ```bash
 bash <<'BASH'
@@ -92,19 +97,25 @@ fi
 BASH
 ```
 
-从浏览器打开 `http://服务器IP:6366/`。安装时如果改过前端端口，用实际端口替换 `6366`。在服务器防火墙或云安全组中，允许你的访问来源连接该 TCP 端口。
+</details>
 
 ### 节点端
 
-在节点服务器执行以下命令，按提示填写节点可达的后端 `主机:端口` 和「节点监控 → 添加节点」生成的节点密钥。面板中复制的节点安装命令也指向同一版本。
+1. 在「网站配置 → 面板后端地址」填写节点能访问的地址。只装同机节点时，填 `127.0.0.1:6365`。有独立节点时，填它们可访问的面板 HTTPS 地址或可信内网地址。使用面板自带前端代理时也可填 `http://服务器IP:6366`，后端端口无需对公网开放。
+2. 在「节点监控」新增节点，点击「安装」。把复制的命令粘贴到节点服务器执行。
+3. 回到「节点监控」，确认节点显示在线。
+
+面板和节点装在同一台服务器时，如果配置的后端地址不可达，安装脚本会检查本机 Docker 面板并验证节点密钥。验证通过后，节点直接连接本机后端，无需开放后端公网端口。
+
+也可以在节点服务器手动运行安装器，选 `1` 后按提示填写面板地址和节点密钥：
 
 ```bash
-curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r5/install.sh -o install.sh && bash install.sh
+curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r6/install.sh -o install.sh && bash install.sh
 ```
 
-安装器按架构下载 [GitHub Release](https://github.com/liang0222/flux-panel/releases/tag/2.0.7-beta-r5) 资产并校验固定 SHA-256。已有节点可用同一命令升级，安装器保留现有配置。
+安装器按架构下载 [GitHub Release](https://github.com/liang0222/flux-panel/releases/tag/2.0.7-beta-r6) 资产并校验固定 SHA-256。选 `2` 升级节点会保留现有地址。旧节点因面板地址填错而离线时，先在「网站配置」更正地址，再重新复制该节点的安装命令并执行。
 
-节点连不上时，可从节点服务器访问 `http://<面板后端地址>:6365/flow/test`，确认返回 `test`。自定义后端端口请替换 `6365`。服务状态通过 `systemctl status flux_agent` 检查，近期日志通过 `journalctl -u flux_agent -n 50 --no-pager` 查看。
+节点连不上时，在节点服务器测试配置地址的 `/flow/test`，应返回 `test`。同机默认地址是 `http://127.0.0.1:6365/flow/test`。服务日志用 `journalctl -u flux_agent -n 50 --no-pager` 查看。
 
 ## 免责声明
 

@@ -58,6 +58,21 @@ if command == 'systemctl':
         sys.exit(42)
     sys.exit(0)
 if command == 'curl':
+    if args[-1].endswith('/flow/test'):
+        if state.get('unreachable_panel') and '//127.0.0.1:' not in args[-1]:
+            sys.exit(22)
+        print('test')
+        sys.exit(0)
+    if args[-1].endswith('/flow/upload'):
+        assert args[-1] == 'http://127.0.0.1:16365/flow/upload'
+        assert '--noproxy' in args and '@-' in args
+        assert 'fixture-agent-secret-123' not in ' '.join(args)
+        assert sys.stdin.read() == 'X-Node-Secret: fixture-agent-secret-123\n'
+        record('local-panel:authenticate')
+        if state.get('reject_local_secret'):
+            sys.exit(22)
+        print('ok')
+        sys.exit(0)
     destination = args[args.index('-o') + 1]
     if destination != '/dev/null':
         if state.get('curl_failure'):
@@ -84,6 +99,10 @@ assert command in ('docker', 'docker-compose')
 if command == 'docker-compose':
     args.insert(0, 'compose')
 containers = state.get('containers', [])
+if args[:4] == ['--host', 'unix:///var/run/docker.sock', 'container', 'inspect']:
+    assert args[-1] == 'springboot-backend'
+    print('16365')
+    sys.exit(0)
 if args == ['info']:
     sys.exit(0)
 if args[:2] == ['compose', 'version']:
@@ -313,6 +332,14 @@ class Installers(unittest.TestCase):
         self.assertTrue(len(model['backend']['environment']['JWT_SECRET']) == 64)
         self.assertEqual(model['backend']['ports'][0]['host_ip'], '127.0.0.1')
 
+    def test_panel_public_install_only_exposes_frontend(self):
+        result = self.panel('1\n16366\n16365\n', FLUX_PANEL_PUBLIC='1')
+        model = self.model('attempted-model.json')['services']
+        self.assertEqual(model['frontend']['ports'][0]['host_ip'], '0.0.0.0')
+        self.assertEqual(model['backend']['ports'][0]['host_ip'], '127.0.0.1')
+        self.assertIn('http://服务器IP:16366/', result.stdout)
+        self.assertIn('admin_user', result.stdout)
+
     def test_standalone_panel_templates_match_repository(self):
         standalone = self.base / 'panel_install.sh'
         shutil.copyfile(ROOT / standalone.name, standalone)
@@ -416,6 +443,20 @@ class Installers(unittest.TestCase):
         self.assertEqual(config.stat().st_mode & 0o777, 0o600)
         self.assertTrue(json.loads(config.read_text()) == {'addr': '[::1]:6365', 'secret': secret})
         self.assertTrue((self.base / 'enabled').exists())
+
+    def test_agent_uses_registered_local_panel_when_configured_address_is_unreachable(self):
+        self.set_state(unreachable_panel=True)
+        self.agent('1\nexample.test:6365\nfixture-agent-secret-123\n')
+        config = json.loads((self.base / 'agent/config.json').read_text())
+        self.assertEqual(config['addr'], '127.0.0.1:16365')
+        self.assertEqual(self.events().count('local-panel:authenticate'), 1)
+
+    def test_agent_preserves_configured_address_when_local_secret_is_rejected(self):
+        self.set_state(unreachable_panel=True, reject_local_secret=True)
+        result = self.agent('1\nexample.test:6365\nfixture-agent-secret-123\n')
+        config = json.loads((self.base / 'agent/config.json').read_text())
+        self.assertEqual(config['addr'], 'example.test:6365')
+        self.assertIn('面板不可达', result.stdout)
 
     def test_agent_update_retains_configuration(self):
         self.legacy_agent()

@@ -2,7 +2,7 @@
 
 # 发布任务会用构建产物核对脚本内固定的 SHA-256；镜像站只负责传输。
 AGENT_REPO="liang0222/flux-panel"
-AGENT_RELEASE_TAG="2.0.7-beta-r5"
+AGENT_RELEASE_TAG="2.0.7-beta-r6"
 INSTALL_DIR="/etc/flux_agent"
 SERVICE_DIR="/etc/systemd/system"
 MEM_LIMIT="${FLUX_AGENT_MEMLIMIT:-512MiB}"
@@ -337,16 +337,43 @@ EOF
   systemctl start flux_agent && wait_for_agent || exit 1
 )
 
-install_flux_agent() {
-  get_config_params && agent_transaction install || return 1
-  check_and_install_tcpkill
-  echo "✅ 节点安装完成，服务已启动。配置目录: $INSTALL_DIR"
-  local panel_url="$SERVER_ADDR"
+agent_panel_reachable() {
+  local panel_url="$1"
+  local curl_args=()
   [[ $panel_url == *://* ]] || panel_url="http://$panel_url"
-  if curl -fsS -m 6 -o /dev/null -- "$panel_url/flow/test" 2>/dev/null; then
-    echo "✅ 面板后端可达。"
+  case "$panel_url" in
+    http://127.0.0.1:*|http://localhost:*|http://\[::1\]:*) curl_args+=(--noproxy '*') ;;
+  esac
+  [[ $(curl -q -fsS -m 6 "${curl_args[@]}" -- "$panel_url/flow/test" 2>/dev/null) == test ]]
+}
+
+agent_use_local_panel() {
+  local ports port address reply
+  local template='{{if eq (index .Config.Labels "com.docker.compose.service") "backend"}}{{range (index .NetworkSettings.Ports "6365/tcp")}}{{if or (eq .HostIp "127.0.0.1") (eq .HostIp "0.0.0.0")}}{{println .HostPort}}{{end}}{{end}}{{end}}'
+  command -v docker >/dev/null || return 1
+  ports=$(env -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock container inspect \
+    --format "$template" springboot-backend 2>/dev/null) || return 1
+  IFS= read -r port <<< "$ports"
+  [[ $port =~ ^[0-9]{1,5}$ ]] || return 1
+  address="127.0.0.1:$port"
+  # 空批次验证节点密钥，避免把其他面板或不相干的 HTTP 服务当成本机面板。
+  reply=$(printf 'X-Node-Secret: %s\n' "$SECRET" |
+    curl -q -fsS --noproxy '*' -m 6 -H @- -H 'Content-Type: application/json' \
+      --data-binary '[]' -- "http://$address/flow/upload" 2>/dev/null) || return 1
+  [[ $reply == ok ]] || return 1
+  SERVER_ADDR=$address
+  echo "✅ 检测到同机面板，节点将连接 $SERVER_ADDR。"
+}
+
+install_flux_agent() {
+  get_config_params || return 1
+  agent_panel_reachable "$SERVER_ADDR" || agent_use_local_panel || true
+  agent_transaction install || return 1
+  check_and_install_tcpkill
+  if agent_panel_reachable "$SERVER_ADDR"; then
+    echo "✅ 节点服务已启动，面板可达。配置目录: $INSTALL_DIR"
   else
-    echo "⚠️ 节点已启动，面板连通性检查失败。请检查后端绑定地址及安全组。"
+    echo "⚠️ 节点服务已启动，但面板不可达。请检查面板地址、后端监听和防火墙。"
   fi
 }
 

@@ -4,7 +4,7 @@
 
 在计划存放项目配置的空目录运行 `panel_install.sh` 并选择安装。Debian 和 Ubuntu 上的 root 用户会通过现有 APT 软件源安装缺少的 Docker、Python 3、OpenSSL 和 curl。其他发行版需预装这些依赖。脚本使用可用的系统 Compose。Linux amd64 和 arm64 上若系统 Compose 缺失或功能不足，脚本会下载校验过的官方 Compose 到临时目录，操作结束后清理。
 
-脚本以 `0600` 权限保存新生成的 JWT 密钥。默认使用 IPv4 回环监听，确认 Docker 网络支持 IPv6 后可用 `FLUX_PANEL_VARIANT=v6` 新装双栈版本。双栈模板默认监听 `127.0.0.1` 与 `::1`。
+脚本以 `0600` 权限保存新生成的 JWT 密钥。面板前后端默认监听 IPv4 回环；新装时使用 `FLUX_PANEL_PUBLIC=1 bash panel_install.sh` 可直接开放前端 IPv4 访问，后端仍监听回环。确认 Docker 网络支持 IPv6 后可用 `FLUX_PANEL_VARIANT=v6` 新装双栈版本。双栈模板默认监听 `127.0.0.1` 与 `::1`。
 
 直接使用 Compose 时，用 `deploy/.env.example` 创建自己的 `.env`（权限 `0600`），用 `openssl rand -hex 32` 在可信终端生成 JWT 密钥后填入。启动前用 `docker compose config --quiet` 校验。完整 `docker compose config` 输出含密钥，应留在本机，避免复制至工单或日志。本地构建用 `deploy/rebuild.sh`，仓库镜像部署使用 `deploy/docker-compose.registry.yml`；仓库模板支持为前后端指定经核验的镜像 digest。
 

@@ -2,7 +2,7 @@
 # 在面板自己的 Compose 目录运行，使用 Compose v2/v5、Python 3 和 OpenSSL。
 # 优先使用邻接模板；内置同版本模板允许单文件分发。所有来源均校验固定摘要。
 COMPOSE_REPO=liang0222/flux-panel
-COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r5}
+COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r6}
 PANEL_HEALTH_TIMEOUT=${FLUX_PANEL_HEALTH_TIMEOUT:-270}
 
 panel_error() { echo "❌ $*" >&2; return 1; }
@@ -135,7 +135,7 @@ sys.stdout.write(text)
 ' "$variant" <<'FLUX_COMPOSE_TEMPLATE'
 services:
   backend:
-    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r5}
+    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r6}
     # SQLite 统计任务只允许单实例；同一数据卷不得再挂载给其他后端。
     scale: 1
     container_name: springboot-backend
@@ -175,7 +175,7 @@ services:
       start_period: 60s
 
   frontend:
-    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r5}
+    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r6}
     container_name: vite-frontend
     restart: unless-stopped
     ports:
@@ -219,9 +219,9 @@ FLUX_COMPOSE_TEMPLATE
 panel_download_compose() {
   local file="$1" variant="$2" name="docker-compose-$2.yml" expected actual url mirror script_dir
   if [[ $variant == v4 ]]; then
-    expected=${FLUX_COMPOSE_SHA256_V4:-9ddf099f6833074199df17cc76fa76386bcde3b0c3bb6e5683c7ce4775b7c6b7}
+    expected=${FLUX_COMPOSE_SHA256_V4:-11c89ed0c76565e1708b8b2b8bdd5ac869547a0a5427dd4fcb62fef28428b742}
   else
-    expected=${FLUX_COMPOSE_SHA256_V6:-706993aaf9e65442b98a974a8c13e1a9f60553165d9fe687ac0cda9614518851}
+    expected=${FLUX_COMPOSE_SHA256_V6:-d091f42fd4ffeab4710f70038a33a5e2df463ffc0fddcad5d8334fa4b1a0265f}
   fi
   [[ $expected =~ ^[0-9a-f]{64}$ && $COMPOSE_REF =~ ^[A-Za-z0-9._/-]+$ ]] ||
     { panel_error 'Compose ref 或 SHA-256 无效。'; return 1; }
@@ -335,7 +335,12 @@ panel_port() {
 }
 
 panel_new_env() {
-  local file="$1" frontend backend secret initial_password
+  local file="$1" frontend backend secret initial_password frontend_bind
+  case ${FLUX_PANEL_PUBLIC:-0} in
+    0) frontend_bind=127.0.0.1 ;;
+    1) frontend_bind=0.0.0.0 ;;
+    *) panel_error 'FLUX_PANEL_PUBLIC 仅支持 0 或 1。'; return 1 ;;
+  esac
   read -r -p '前端端口（默认 6366）: ' frontend || return 1
   read -r -p '后端端口（默认 6365）: ' backend || return 1
   frontend=${frontend:-6366}
@@ -347,7 +352,8 @@ panel_new_env() {
   backend=$((10#$backend))
   secret=$(openssl rand -hex 32) && [[ $secret =~ ^[0-9a-f]{64}$ ]] || return 1
   initial_password=$(openssl rand -hex 24) && [[ $initial_password =~ ^[0-9a-f]{48}$ ]] || return 1
-  (umask 077; printf 'JWT_SECRET=%s\nINITIAL_ADMIN_PASSWORD=%s\nFRONTEND_PORT=%s\nBACKEND_PORT=%s\n' "$secret" "$initial_password" "$frontend" "$backend" > "$file")
+  (umask 077; printf 'JWT_SECRET=%s\nINITIAL_ADMIN_PASSWORD=%s\nFRONTEND_PORT=%s\nBACKEND_PORT=%s\nFRONTEND_BIND_IP=%s\n' \
+    "$secret" "$initial_password" "$frontend" "$backend" "$frontend_bind" > "$file")
 }
 
 # 将现有运行容器的已发布端口迁移到新模板。保留 .env 的其他内容；只补旧模板忽略的绑定。
@@ -621,7 +627,15 @@ panel_transaction() (
     echo '⚠️ 已轮换旧 JWT 密钥，请重新登录面板。'
   fi
   if [[ $mode == install ]]; then
-    echo '✅ 面板已就绪。新装默认只绑定回环；外部用户请配置 TLS 反代，外部节点直连须显式设置可信监听地址。'
+    local front_port
+    front_port=$(sed -n 's/^FRONTEND_PORT=//p' "$PANEL_ENV")
+    if [[ ${FLUX_PANEL_PUBLIC:-0} == 1 ]]; then
+      printf '✅ 面板已就绪。访问地址：http://服务器IP:%s/\n' "$front_port"
+    else
+      printf '✅ 面板已就绪。服务器本机访问：http://127.0.0.1:%s/\n' "$front_port"
+    fi
+    echo '管理员账号：admin_user'
+    echo "在此目录查询初始密码：sed -n 's/^INITIAL_ADMIN_PASSWORD=//p' .env"
   else
     echo '✅ 面板更新完成，两个服务均通过健康检查。'
   fi

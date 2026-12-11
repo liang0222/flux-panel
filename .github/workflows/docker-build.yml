@@ -150,17 +150,51 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install the published panel from a minimal Debian environment
+      - uses: actions/download-artifact@v4
+        with:
+          name: gost-linux-${{ github.sha }}
+          path: agent-dist
+      - name: Install the panel and connect a same-host node on Debian
         run: |
-          docker run --rm --network host --workdir /panel \
+          docker run --rm -i --network host --workdir /panel \
             --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
             --mount "type=bind,source=$PWD/panel_install.sh,target=/panel/install.sh,readonly" \
-            debian:bookworm-slim bash -ec '
-              if command -v python3 || command -v docker; then exit 1; fi
-              printf "1\n16366\n16365\n" | bash /panel/install.sh
-              curl -fsS http://127.0.0.1:16366/ >/dev/null
-              curl -fsS http://127.0.0.1:16366/flow/test | grep -qx test
-            '
+            --mount "type=bind,source=$PWD/install.sh,target=/panel/agent.sh,readonly" \
+            --mount "type=bind,source=$PWD/agent-dist/gost-amd64,target=/panel/gost-amd64,readonly" \
+            debian:bookworm-slim bash -e <<'SMOKE'
+          if command -v python3 || command -v docker; then exit 1; fi
+          printf "1\n16366\n16365\n" | FLUX_PANEL_PUBLIC=1 bash /panel/install.sh
+          docker port vite-frontend 80/tcp | grep -qx '0.0.0.0:16366'
+          docker port springboot-backend 6365/tcp | grep -qx '127.0.0.1:16365'
+          curl -fsS http://127.0.0.1:16366/ >/dev/null
+          curl -fsS http://127.0.0.1:16366/flow/test | grep -qx test
+          docker exec springboot-backend sqlite3 /app/data/gost.db \
+            "INSERT INTO node (name,secret,server_ip,port,created_time,status)
+             VALUES ('smoke-node','ci-fixture-only','127.0.0.1','18080',0,0)"
+          source /panel/agent.sh
+          SERVER_ADDR=127.0.0.1:1
+          if agent_panel_reachable "$SERVER_ADDR"; then exit 1; fi
+          SECRET=ci-invalid-fixture
+          if agent_use_local_panel; then exit 1; fi
+          SECRET=ci-fixture-only
+          agent_use_local_panel
+          [[ $SERVER_ADDR == '127.0.0.1:16365' ]]
+          agent_panel_reachable "$SERVER_ADDR"
+          work=$(mktemp -d)
+          install -m 700 /panel/gost-amd64 "$work/flux_agent"
+          printf '{"addr":"%s","secret":"%s"}\n' "$SERVER_ADDR" "$SECRET" > "$work/config.json"
+          printf '{}\n' > "$work/gost.json"
+          (cd "$work" && exec ./flux_agent) >/dev/null 2>&1 &
+          agent_pid=$!
+          trap 'kill "$agent_pid" 2>/dev/null || true' EXIT
+          for ((i=0; i<30; i++)); do
+            status=$(docker exec springboot-backend sqlite3 /app/data/gost.db 'SELECT status FROM node')
+            if [[ $status == 1 ]]; then exit 0; fi
+            sleep 1
+          done
+          echo 'Installed panel did not see the same-host node online.' >&2
+          exit 1
+          SMOKE
 
   publish-agent-release:
     needs: smoke-panel-install
