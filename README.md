@@ -51,9 +51,48 @@
 curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r5/panel_install.sh -o panel_install.sh && bash panel_install.sh
 ```
 
-- 默认通过本机 `http://127.0.0.1:6366` 访问面板。先通过本机或 SSH 转发完成首次登录并修改初始密码，再按需配置 HTTPS 反向代理。
+- 面板默认监听服务器本机 `http://127.0.0.1:6366`。远程访问见下方说明。
 - 后端默认绑定 `127.0.0.1:6365`。独立节点需要从可信内网或 VPN 访问后端，按需调整监听地址和防火墙来源。当前节点安装器使用 HTTP 检查并接入后端。
 - 面板镜像为 `docker.io/ahmadplayz721/flux-panel-backend:2.0.7-beta-r5` 和 `docker.io/ahmadplayz721/flux-panel-frontend:2.0.7-beta-r5`。手动 Compose 安装、IPv6、备份和回滚见[部署指南](deploy/README.md)。
+
+#### 首次登录
+
+默认管理员账号是 `admin_user`。首次安装会生成随机密码，在服务器的面板安装目录执行：
+
+```bash
+sed -n 's/^INITIAL_ADMIN_PASSWORD=//p' .env
+```
+
+使用输出的密码登录后，在面板内修改密码。沿用旧 SQLite 数据库时，继续使用原管理员账号和密码。`.env` 中的初始密码只用于创建首个管理员。
+
+#### 通过服务器 IP 远程访问
+
+长期公网使用请配置 HTTPS 反向代理。需要临时通过 HTTP 直连时，在 `panel_install.sh`、`docker-compose.yml` 和 `.env` 所在的安装目录执行下面这段命令。脚本核验容器归属，只重建前端服务，并保存 IPv4 监听地址。
+
+```bash
+bash <<'BASH'
+set -e
+umask 077
+source ./panel_install.sh
+panel_init
+work=$(mktemp -d "$PANEL_DIR/.flux-panel-access.XXXXXX")
+panel_lock || { rmdir -- "$work"; exit 1; }
+trap 'rm -f -- "$work/docker-compose" "$work/containers.json" "$work/old.env" "$work/new.env"; rmdir -- "$work" "$PANEL_DIR/.flux-panel.lock"' EXIT
+panel_prepare_dependencies update "$work"
+panel_identify_existing "$work"
+cp -p -- "$PANEL_ENV" "$work/old.env"
+sed '/^FRONTEND_BIND_IP=/d' "$PANEL_ENV" > "$work/new.env"
+printf '\nFRONTEND_BIND_IP=0.0.0.0\n' >> "$work/new.env"
+mv -- "$work/new.env" "$PANEL_ENV"
+if ! panel_compose "$PANEL_FILE" "$PANEL_ENV" up -d --no-deps --no-build --pull never --wait frontend; then
+  mv -- "$work/old.env" "$PANEL_ENV"
+  panel_compose "$PANEL_FILE" "$PANEL_ENV" up -d --no-deps --no-build --pull never --wait frontend
+  exit 1
+fi
+BASH
+```
+
+从浏览器打开 `http://服务器IP:6366/`。安装时如果改过前端端口，用实际端口替换 `6366`。在服务器防火墙或云安全组中，允许你的访问来源连接该 TCP 端口。
 
 ### 节点端
 
