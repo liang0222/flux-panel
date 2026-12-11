@@ -154,9 +154,9 @@ FLUX_COMPOSE_TEMPLATE
 panel_download_compose() {
   local file="$1" variant="$2" name="docker-compose-$2.yml" expected actual url mirror script_dir
   if [[ $variant == v4 ]]; then
-    expected=${FLUX_COMPOSE_SHA256_V4:-95afecb57d16c0f176e73c57b10634c256b9b296849d896c7535add69b280d21}
+    expected=${FLUX_COMPOSE_SHA256_V4:-9f296c772581bea5b1155f1a78a77f5f0a0c2d66c304cdf4aa85bd289c0c2e84}
   else
-    expected=${FLUX_COMPOSE_SHA256_V6:-f2e20c0764e61e0f8c550e555d079e7d363037993c12fa7783de6ed5415960cc}
+    expected=${FLUX_COMPOSE_SHA256_V6:-56dd7bd6db7ff15b05340e02ab8812e026f7eac9029f242a8166985656486e8b}
   fi
   [[ $expected =~ ^[0-9a-f]{64}$ && $COMPOSE_REF =~ ^[A-Za-z0-9._/-]+$ ]] ||
     { panel_error 'Compose ref 或 SHA-256 无效。'; return 1; }
