@@ -27,8 +27,8 @@ download_agent() {
   local dest="$1" arch expected base source actual url
   arch=$(get_architecture) || return 1
   case "$arch" in
-    amd64) expected=d2d7caa0a9398c3bb2f02312f736b071ff538bcf7a279fac9eb6cc429c4853c2 ;;
-    arm64) expected=b1b21891431ff7175cddc7732af7369060ace67ed59cb15292ddec6f71553fa8 ;;
+    amd64) expected=dcfb81936f80314ecf012d4e447edd7d670d34daeb0e408657671dd49ec6020e ;;
+    arm64) expected=19a267769061a7925c28762aeeb5c3257bdf336a6e5bbb4f0fe6f375d60bdd84 ;;
   esac
   expected=${FLUX_AGENT_SHA256:-$expected}
   [[ $expected =~ ^[0-9a-f]{64}$ ]] || {
