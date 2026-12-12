@@ -124,12 +124,13 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
         if (viteConfig == null || viteConfig.getValue() == null || viteConfig.getValue().isBlank()) {
             return R.err("请先在网站配置中填写节点连接的面板地址");
         }
-        StringBuilder command = new StringBuilder();
-        command.append("curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r8/install.sh")
-                .append(" -o ./install.sh && chmod +x ./install.sh && ");
+        String curl = "curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 -o ./install.sh ";
+        StringBuilder command = new StringBuilder("(").append(curl)
+                .append("https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r9/install.sh || ")
+                .append(curl).append("https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r9/install.sh) && ");
         String address = viteConfig.getValue().strip();
         String processedServerAddr = address.contains("://") ? address : GostUtil.processServerAddress(address);
-        command.append("./install.sh")
+        command.append("bash ./install.sh")
                 .append(" -a ").append(quoteShellArgument(processedServerAddr))
                 .append(" -s ").append(quoteShellArgument(node.getSecret()));
         return R.ok(command);

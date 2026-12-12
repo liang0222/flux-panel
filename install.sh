@@ -2,7 +2,7 @@
 
 # 发布任务会用构建产物核对脚本内固定的 SHA-256；镜像站只负责传输。
 AGENT_REPO="liang0222/flux-panel"
-AGENT_RELEASE_TAG="2.0.7-beta-r8"
+AGENT_RELEASE_TAG="2.0.7-beta-r9"
 INSTALL_DIR="/etc/flux_agent"
 SERVICE_DIR="/etc/systemd/system"
 MEM_LIMIT="${FLUX_AGENT_MEMLIMIT:-512MiB}"
@@ -24,7 +24,7 @@ sha256_of() {
 }
 
 download_agent() {
-  local dest="$1" arch expected base source actual url
+  local dest="$1" arch expected base source actual url host
   arch=$(get_architecture) || return 1
   case "$arch" in
     amd64) expected=84eaf0fe578874f375d9a65feba30becf72c5a4a1e81d0c3a1b9404d97b8061a ;;
@@ -38,11 +38,18 @@ download_agent() {
   source="${base%/}/${AGENT_RELEASE_TAG}/gost-$arch"
   local -a sources=("$source")
   if [[ $source == https://github.com/* ]]; then
-    sources+=("https://ghfast.top/$source")
+    sources+=("https://ghproxy.net/$source" "https://ghfast.top/$source")
+    if [[ ${FLUX_AGENT_DOWNLOAD:-} == mirror ]]; then
+      sources=("${sources[1]}" "${sources[2]}" "$source")
+    fi
   fi
   for url in "${sources[@]}"; do
+    host="${url#https://}"
+    host="${host%%/*}"
     rm -f -- "$dest" || return 1
-    if curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 12 --max-time 300 \
+    echo "⬇️ 从 $host 下载节点二进制（$arch）…"
+    if curl -q --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 6 \
+        --speed-limit 16384 --speed-time 15 --max-time 300 \
         -o "$dest" -- "$url" 2>/dev/null && [[ -s "$dest" ]]; then
       actual=$(sha256_of "$dest") || return 1
       if [[ $actual == "$expected" ]]; then
@@ -50,6 +57,8 @@ download_agent() {
         return 0
       fi
       echo "⚠️ 节点二进制摘要不匹配，跳过该下载源。" >&2
+    else
+      echo "⚠️ $host 下载失败或超时，尝试下一个可用下载源。" >&2
     fi
   done
   rm -f -- "$dest"
@@ -77,64 +86,58 @@ check_and_install_tcpkill() {
     return 0
   fi
   
-  # 检测操作系统类型
-  OS_TYPE=$(uname -s)
-  
-  # 检查是否需要 sudo
+  # 限制可选依赖安装时间，避免软件源故障阻塞节点安装。
+  if ! command -v timeout >/dev/null; then
+    echo "⚠️ 未找到 timeout，跳过可选依赖 tcpkill 的自动安装。" >&2
+    return 0
+  fi
+  local distro result=0
+  local -a run=(timeout -k 5s 45s)
   if [[ $EUID -ne 0 ]]; then
-    SUDO_CMD="sudo"
-  else
-    SUDO_CMD=""
+    run+=(sudo)
   fi
-  
-  if [[ "$OS_TYPE" == "Darwin" ]]; then
+
+  if [[ $(uname -s) == Darwin ]]; then
     if command -v brew &> /dev/null; then
-      brew install dsniff &> /dev/null
+      echo "正在安装可选依赖 tcpkill…"
+      "${run[@]}" brew install dsniff &> /dev/null || result=$?
     fi
-    return 0
-  fi
-  
-  # 检测 Linux 发行版并安装对应的包
-  if [ -f /etc/os-release ]; then
-    . /etc/os-release
-    DISTRO=$ID
-  elif [ -f /etc/redhat-release ]; then
-    DISTRO="rhel"
-  elif [ -f /etc/debian_version ]; then
-    DISTRO="debian"
   else
-    return 0
+    # 检测 Linux 发行版并安装对应的包
+    if [ -f /etc/os-release ]; then
+      . /etc/os-release
+      distro=$ID
+    elif [ -f /etc/redhat-release ]; then
+      distro=rhel
+    elif [ -f /etc/debian_version ]; then
+      distro=debian
+    else
+      return 0
+    fi
+
+    echo "正在安装可选依赖 tcpkill…"
+    case $distro in
+      ubuntu|debian)
+        { "${run[@]}" apt-get update && "${run[@]}" apt-get install -y dsniff; } &> /dev/null || result=$?
+        ;;
+      centos|rhel|fedora)
+        if command -v dnf &> /dev/null; then
+          "${run[@]}" dnf install -y dsniff &> /dev/null || result=$?
+        elif command -v yum &> /dev/null; then
+          "${run[@]}" yum install -y dsniff &> /dev/null || result=$?
+        fi
+        ;;
+      alpine) "${run[@]}" apk add --no-cache dsniff &> /dev/null || result=$? ;;
+      arch|manjaro) "${run[@]}" pacman -S --noconfirm dsniff &> /dev/null || result=$? ;;
+      opensuse*|sles) "${run[@]}" zypper install -y dsniff &> /dev/null || result=$? ;;
+      gentoo) "${run[@]}" emerge --ask=n net-analyzer/dsniff &> /dev/null || result=$? ;;
+      void) "${run[@]}" xbps-install -Sy dsniff &> /dev/null || result=$? ;;
+    esac
   fi
-  
-  case $DISTRO in
-    ubuntu|debian)
-      $SUDO_CMD apt update &> /dev/null
-      $SUDO_CMD apt install -y dsniff &> /dev/null
-      ;;
-    centos|rhel|fedora)
-      if command -v dnf &> /dev/null; then
-        $SUDO_CMD dnf install -y dsniff &> /dev/null
-      elif command -v yum &> /dev/null; then
-        $SUDO_CMD yum install -y dsniff &> /dev/null
-      fi
-      ;;
-    alpine)
-      $SUDO_CMD apk add --no-cache dsniff &> /dev/null
-      ;;
-    arch|manjaro)
-      $SUDO_CMD pacman -S --noconfirm dsniff &> /dev/null
-      ;;
-    opensuse*|sles)
-      $SUDO_CMD zypper install -y dsniff &> /dev/null
-      ;;
-    gentoo)
-      $SUDO_CMD emerge --ask=n net-analyzer/dsniff &> /dev/null
-      ;;
-    void)
-      $SUDO_CMD xbps-install -Sy dsniff &> /dev/null
-      ;;
-  esac
-  
+
+  if (( result != 0 )) || ! command -v tcpkill >/dev/null; then
+    echo "⚠️ 可选依赖 tcpkill 未安装。节点服务可以继续运行。" >&2
+  fi
   return 0
 }
 
@@ -376,6 +379,7 @@ agent_use_local_panel() {
 
 install_flux_agent() {
   get_config_params || return 1
+  echo "正在检查面板连通性和节点认证：$SERVER_ADDR"
   if agent_panel_reachable "$SERVER_ADDR"; then
     if ! agent_panel_accepts_secret "$SERVER_ADDR"; then
       echo "❌ 面板可达，但节点认证失败。请核对节点密钥，并确认面板版本支持此节点。" >&2
@@ -386,8 +390,8 @@ install_flux_agent() {
     return 1
   fi
   agent_transaction install || return 1
-  check_and_install_tcpkill
   echo "✅ 节点服务已启动，面板已接受节点密钥。请在节点监控确认在线状态。配置目录: $INSTALL_DIR"
+  check_and_install_tcpkill
 }
 
 update_flux_agent() {

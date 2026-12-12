@@ -2,7 +2,7 @@
 # 在面板自己的 Compose 目录运行，使用 Compose v2/v5、Python 3 和 OpenSSL。
 # 优先使用邻接模板；内置同版本模板允许单文件分发。所有来源均校验固定摘要。
 COMPOSE_REPO=liang0222/flux-panel
-COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r8}
+COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r9}
 PANEL_HEALTH_TIMEOUT=${FLUX_PANEL_HEALTH_TIMEOUT:-270}
 
 panel_error() { echo "❌ $*" >&2; return 1; }
@@ -135,7 +135,7 @@ sys.stdout.write(text)
 ' "$variant" <<'FLUX_COMPOSE_TEMPLATE'
 services:
   backend:
-    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r8}
+    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r9}
     # SQLite 统计任务只允许单实例；同一数据卷不得再挂载给其他后端。
     scale: 1
     container_name: springboot-backend
@@ -175,7 +175,7 @@ services:
       start_period: 60s
 
   frontend:
-    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r8}
+    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r9}
     container_name: vite-frontend
     restart: unless-stopped
     ports:
@@ -219,9 +219,9 @@ FLUX_COMPOSE_TEMPLATE
 panel_download_compose() {
   local file="$1" variant="$2" name="docker-compose-$2.yml" expected actual url mirror script_dir
   if [[ $variant == v4 ]]; then
-    expected=${FLUX_COMPOSE_SHA256_V4:-5810bd936d3cbffc77d389f07ea53088725b136ffc20379691d2ff485a4897e2}
+    expected=${FLUX_COMPOSE_SHA256_V4:-934c30e3ffac53c9d8a594d63a953edb9b49160ffd2629c308e36b0972c86127}
   else
-    expected=${FLUX_COMPOSE_SHA256_V6:-a0cca8552323c74a8061e0a22c8663881d68aa9030eea76e8f6e150d07aeeb08}
+    expected=${FLUX_COMPOSE_SHA256_V6:-691679b92946836384fe0c7675429fc175ff8293fdccf64d5fe2a0f94ba3280e}
   fi
   [[ $expected =~ ^[0-9a-f]{64}$ && $COMPOSE_REF =~ ^[A-Za-z0-9._/-]+$ ]] ||
     { panel_error 'Compose ref 或 SHA-256 无效。'; return 1; }
