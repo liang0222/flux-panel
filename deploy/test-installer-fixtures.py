@@ -80,7 +80,7 @@ if command == 'curl':
         if state.get('curl_failure'):
             sys.exit(22)
         url = args[-1]
-        if '/releases/download/' in url:
+        if url.endswith(('/gost-amd64', '/gost-arm64')):
             host = url.split('/')[2]
             record('agent-source:' + host)
             if host in state.get('agent_failed_hosts', []):

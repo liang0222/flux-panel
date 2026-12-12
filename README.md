@@ -39,7 +39,7 @@
 
 ## 部署流程
 
-面板镜像和 Linux 节点均使用 `2.0.7-beta-r9`，支持 `amd64` 和 `arm64`。已有部署请先备份配置和 SQLite，再升级面板并验证健康状态，最后分批升级节点。
+面板镜像和 Linux 节点均使用 `2.0.7-beta-r10`，支持 `amd64` 和 `arm64`。已有部署请先备份配置和 SQLite，再升级面板并验证健康状态，最后分批升级节点。
 
 ### 面板端
 
@@ -48,7 +48,7 @@
 在 Debian 或 Ubuntu 服务器上，以 root 进入存放面板配置的空目录。用下面的命令安装，选 `1`，两个端口提示直接回车即可。脚本会自动补齐缺少的依赖。
 
 ```bash
-curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r9/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
+curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r10/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
 ```
 
 安装完成后打开 `http://服务器IP:6366/`。如果改过前端端口，用实际端口替换 `6366`。防火墙或云安全组有入站限制时，只需允许访问来源连接前端端口。后端默认继续监听本机 `127.0.0.1:6365`。
@@ -110,10 +110,10 @@ BASH
 也可以在节点服务器手动运行安装器，选 `1` 后按提示填写面板地址和节点密钥：
 
 ```bash
-(curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 -o ./install.sh https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r9/install.sh || curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 -o ./install.sh https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r9/install.sh) && bash ./install.sh
+(curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 -o ./install.sh https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r10/install.sh || curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 -o ./install.sh https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r10/install.sh) && bash ./install.sh
 ```
 
-脚本从 GitHub 下载失败时自动改用 jsDelivr。安装器先检查面板地址和节点密钥，再从 [GitHub Release](https://github.com/liang0222/flux-panel/releases/tag/2.0.7-beta-r9) 下载对应架构的二进制。下载失败或持续低速时，依次尝试 `ghproxy.net` 和 `ghfast.top`，每个来源都使用脚本内固定的 SHA-256 校验。国内服务器也可以用 `FLUX_AGENT_DOWNLOAD=mirror bash ./install.sh` 优先尝试镜像。
+脚本从 GitHub 下载失败时自动改用 jsDelivr。安装器先检查面板地址和节点密钥，再从 [GitHub Release](https://github.com/liang0222/flux-panel/releases/tag/2.0.7-beta-r10) 下载对应架构的二进制。下载失败或持续低速时，依次尝试 `ghproxy.net` 和 `ghfast.top`，每个来源都使用脚本内固定的 SHA-256 校验。国内服务器也可以用 `FLUX_AGENT_DOWNLOAD=mirror bash ./install.sh` 优先尝试镜像。
 
 已有节点因地址填错而离线时，在「网站配置」保存正确地址，再回「节点监控」复制原节点的安装命令，在原节点服务器执行即可。菜单 `2` 只升级程序，会继续使用原地址。
 

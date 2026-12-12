@@ -126,8 +126,8 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
         }
         String curl = "curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 -o ./install.sh ";
         StringBuilder command = new StringBuilder("(").append(curl)
-                .append("https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r9/install.sh || ")
-                .append(curl).append("https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r9/install.sh) && ");
+                .append("https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r10/install.sh || ")
+                .append(curl).append("https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r10/install.sh) && ");
         String address = viteConfig.getValue().strip();
         String processedServerAddr = address.contains("://") ? address : GostUtil.processServerAddress(address);
         command.append("bash ./install.sh")
