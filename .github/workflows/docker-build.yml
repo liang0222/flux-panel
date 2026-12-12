@@ -218,7 +218,8 @@ jobs:
           printf '{"addr":"%s","secret":"%s"}\n' "$SERVER_ADDR" "$SECRET" > /node/config.json
           printf '{}\n' > /node/gost.json
           EXTERNAL
-          docker exec -d --workdir /node flux-external-smoke bash -c 'exec /flux-agent > /tmp/flux-agent.log 2>&1'
+          docker exec flux-external-smoke install -m 700 /flux-agent /node/flux-agent
+          docker exec -d --workdir /node flux-external-smoke bash -c 'exec ./flux-agent > /tmp/flux-agent.log 2>&1'
           for ((i=0; i<30; i++)); do
             status=$(docker exec springboot-backend sqlite3 /app/data/gost.db "SELECT status FROM node WHERE name = 'smoke-external'")
             if [[ $status == 1 ]]; then exit 0; fi
