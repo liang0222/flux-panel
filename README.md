@@ -51,6 +51,16 @@
 curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r10/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
 ```
 
+**国内服务器一键安装（面板端）**
+
+通过 jsDelivr 下载脚本。首次安装选 `1`，已有面板在原安装目录执行并选 `2`。
+
+```bash
+curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r10/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
+```
+
+面板依赖由系统 APT 软件源提供，面板镜像由 Docker Hub 提供。服务器还需能访问这些下载源。缺少兼容的 Docker Compose 时，脚本会从 GitHub 下载。
+
 安装完成后打开 `http://服务器IP:6366/`。如果改过前端端口，用实际端口替换 `6366`。防火墙或云安全组有入站限制时，只需允许访问来源连接前端端口。后端默认继续监听本机 `127.0.0.1:6365`。
 
 `FLUX_PANEL_PUBLIC=1` 允许通过服务器 IPv4 访问前端。用 HTTPS 反代或只需本机访问时，命令末尾使用 `bash panel_install.sh` 即可，前端会监听 `127.0.0.1`。长期公网使用请配置 HTTPS。
@@ -113,7 +123,15 @@ BASH
 (curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 -o ./install.sh https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r10/install.sh || curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 -o ./install.sh https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r10/install.sh) && bash ./install.sh
 ```
 
-脚本从 GitHub 下载失败时自动改用 jsDelivr。安装器先检查面板地址和节点密钥，再从 [GitHub Release](https://github.com/liang0222/flux-panel/releases/tag/2.0.7-beta-r10) 下载对应架构的二进制。下载失败或持续低速时，依次尝试 `ghproxy.net` 和 `ghfast.top`，每个来源都使用脚本内固定的 SHA-256 校验。国内服务器也可以用 `FLUX_AGENT_DOWNLOAD=mirror bash ./install.sh` 优先尝试镜像。
+**国内服务器一键安装（节点端）**
+
+通过 jsDelivr 下载脚本，节点二进制优先走 `ghproxy.net` 和 `ghfast.top`。运行后选 `1`，填写节点能访问的面板地址（如 `http://面板公网IP:6366`）和对应的节点密钥。
+
+```bash
+curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r10/install.sh -o install.sh && FLUX_AGENT_DOWNLOAD=mirror bash install.sh
+```
+
+通用命令从 GitHub 下载脚本失败时自动改用 jsDelivr。安装器先检查面板地址和节点密钥，再从 [GitHub Release](https://github.com/liang0222/flux-panel/releases/tag/2.0.7-beta-r10) 或镜像下载对应架构的二进制。下载失败或持续低速时会自动切换来源，每次都使用脚本内固定的 SHA-256 校验。
 
 已有节点因地址填错而离线时，在「网站配置」保存正确地址，再回「节点监控」复制原节点的安装命令，在原节点服务器执行即可。菜单 `2` 只升级程序，会继续使用原地址。
 
