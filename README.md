@@ -45,7 +45,7 @@
 
 #### 首次安装
 
-在 Debian、Ubuntu 或 Alpine 3.22 及以上版本的服务器上，以 root 进入存放面板配置的空目录。用下面的命令安装，选 `1`，两个端口提示直接回车即可。脚本会自动补齐缺少的依赖。
+在 Debian 或 Ubuntu 服务器上，以 root 进入存放面板配置的空目录。用下面的命令安装，选 `1`，两个端口提示直接回车即可。脚本会自动补齐缺少的依赖。Alpine 使用下方专用命令。
 
 ```bash
 curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r11/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
@@ -63,7 +63,7 @@ curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-
 
 **Alpine 一键安装（面板端）**
 
-在启用 `main` 和 `community` 软件源的 Alpine 主机上运行。脚本会补齐 Bash、Python、OpenSSL、Docker 和 Compose，通过 OpenRC 配置 Docker 开机启动。
+在启用 `main` 和 `community` 软件源的 Alpine 3.22 及以上版本主机上运行。脚本会补齐 Bash、Python、OpenSSL、Docker 和 Compose，通过 OpenRC 配置 Docker 开机启动。
 
 ```sh
 apk add --no-cache curl ca-certificates && curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r11/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 sh panel_install.sh

@@ -328,6 +328,8 @@ jobs:
             sleep 1
           done
           [ "$status" = 1 ]
+          printf 'ci-alpine-device-preservation\n' > /etc/flux_agent/device.id
+          printf 'ci-alpine-preserved-data\n' > /etc/flux_agent/upgrade-smoke.sentinel
           config_before=$(sha256sum /etc/flux_agent/config.json | cut -d ' ' -f 1)
           device_before=$(sha256sum /etc/flux_agent/device.id | cut -d ' ' -f 1)
           gost_before=$(sha256sum /etc/flux_agent/gost.json | cut -d ' ' -f 1)
@@ -341,9 +343,22 @@ jobs:
           [ "$config_before" = "$(sha256sum /etc/flux_agent/config.json | cut -d ' ' -f 1)" ]
           [ "$device_before" = "$(sha256sum /etc/flux_agent/device.id | cut -d ' ' -f 1)" ]
           [ "$gost_before" = "$(sha256sum /etc/flux_agent/gost.json | cut -d ' ' -f 1)" ]
+          grep -qx 'ci-alpine-preserved-data' /etc/flux_agent/upgrade-smoke.sentinel
           printf '3\ny\n' | sh /installer.sh
           [ ! -e /etc/init.d/flux_agent ]
+          [ ! -e /etc/conf.d/flux_agent ]
+          [ ! -e /run/flux_agent.pid ]
+          [ ! -d /etc/flux_agent ]
           ! rc-update show default | grep -q flux_agent
+          for process in /proc/[0-9]*; do
+            executable=$(readlink "$process/exe" 2>/dev/null || true)
+            case "$executable" in
+              /etc/flux_agent/flux_agent*)
+                echo 'The uninstalled node still has a running process.' >&2
+                exit 1
+                ;;
+            esac
+          done
           NODE
 
   publish-agent-release:
