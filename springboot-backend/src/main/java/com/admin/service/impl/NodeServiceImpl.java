@@ -125,12 +125,16 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
             return R.err("请先在网站配置中填写节点连接的面板地址");
         }
         String curl = "curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 -o ./install.sh ";
-        StringBuilder command = new StringBuilder("(").append(curl)
-                .append("https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r10/install.sh || ")
-                .append(curl).append("https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r10/install.sh) && ");
+        StringBuilder command = new StringBuilder("command -v curl >/dev/null 2>&1 || { "
+                + "if command -v apk >/dev/null 2>&1; then apk add --no-cache curl ca-certificates; "
+                + "elif command -v apt-get >/dev/null 2>&1; then apt-get update && "
+                + "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates; "
+                + "else echo '请先安装 curl 和 CA 证书' >&2; exit 1; fi; } && (").append(curl)
+                .append("https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r11/install.sh || ")
+                .append(curl).append("https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r11/install.sh) && ");
         String address = viteConfig.getValue().strip();
         String processedServerAddr = address.contains("://") ? address : GostUtil.processServerAddress(address);
-        command.append("bash ./install.sh")
+        command.append("sh ./install.sh")
                 .append(" -a ").append(quoteShellArgument(processedServerAddr))
                 .append(" -s ").append(quoteShellArgument(node.getSecret()));
         return R.ok(command);

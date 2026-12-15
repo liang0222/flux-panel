@@ -1,11 +1,183 @@
-#!/bin/bash
+#!/bin/sh
+
+# Alpine 默认使用 ash。先补齐 Bash，再进入下面的事务式安装流程。
+if [ -z "${BASH_VERSION:-}" ]; then
+  if ! command -v bash >/dev/null 2>&1; then
+    if [ "$(id -u)" != 0 ] || ! command -v apk >/dev/null 2>&1; then
+      echo '❌ 请先安装 Bash，或在 Alpine 中使用 root 运行此脚本。' >&2
+      exit 1
+    fi
+    apk add --no-cache bash curl ca-certificates flock || exit 1
+  fi
+  exec bash "$0" "$@"
+fi
 
 # 发布任务会用构建产物核对脚本内固定的 SHA-256；镜像站只负责传输。
 AGENT_REPO="liang0222/flux-panel"
-AGENT_RELEASE_TAG="2.0.7-beta-r10"
+AGENT_RELEASE_TAG="2.0.7-beta-r11"
 INSTALL_DIR="/etc/flux_agent"
 SERVICE_DIR="/etc/systemd/system"
+OPENRC_CONF_DIR="/etc/conf.d"
+OPENRC_PIDFILE="/run/flux_agent.pid"
 MEM_LIMIT="${FLUX_AGENT_MEMLIMIT:-512MiB}"
+
+agent_prepare_dependencies() {
+  local mode="$1"
+  local packages=()
+  if [[ -f /etc/alpine-release ]] && command -v apk >/dev/null; then
+    if [[ $mode != uninstall ]]; then
+      command -v curl >/dev/null || packages+=(curl)
+      [[ -s /etc/ssl/cert.pem || -s /etc/ssl/certs/ca-certificates.crt ]] || packages+=(ca-certificates)
+      command -v flock >/dev/null || packages+=(flock)
+    fi
+    if [[ $mode != uninstall ]] && {
+      ! command -v rc-service >/dev/null || ! command -v rc-update >/dev/null ||
+      ! command -v supervise-daemon >/dev/null
+    }; then
+      packages+=(openrc)
+    fi
+    if (( ${#packages[@]} )); then
+      [[ $EUID == 0 && $mode != uninstall ]] || {
+        echo "❌ 缺少依赖：${packages[*]}，请使用 root 安装后重试。" >&2
+        return 1
+      }
+      echo "⬇️ 正在安装 Alpine 依赖：${packages[*]}"
+      apk add --no-cache "${packages[@]}" || return 1
+      hash -r
+    fi
+  fi
+  if [[ $mode != uninstall ]] && ! command -v curl >/dev/null; then
+    echo '❌ 节点安装需要 curl。' >&2
+    return 1
+  fi
+  if [[ $mode != uninstall ]] && ! command -v flock >/dev/null; then
+    echo '❌ 节点安装需要 flock（util-linux / Alpine flock）。' >&2
+    return 1
+  fi
+  agent_init_backend
+}
+
+agent_init_backend() {
+  if [[ -z ${AGENT_INIT:-} ]]; then
+    if [[ -f /etc/alpine-release ]] && command -v rc-service >/dev/null && command -v rc-update >/dev/null; then
+      AGENT_INIT=openrc
+    elif command -v systemctl >/dev/null; then
+      AGENT_INIT=systemd
+    elif command -v rc-service >/dev/null && command -v rc-update >/dev/null; then
+      AGENT_INIT=openrc
+    fi
+  fi
+  case ${AGENT_INIT:-} in
+    systemd) command -v systemctl >/dev/null ;;
+    openrc)
+      if [[ $SERVICE_DIR == /etc/systemd/system ]]; then SERVICE_DIR=/etc/init.d; fi
+      command -v rc-service >/dev/null && command -v rc-update >/dev/null &&
+        command -v supervise-daemon >/dev/null
+      ;;
+    *) echo '❌ 当前系统需要 systemd 或 OpenRC 来管理节点服务。' >&2; return 1 ;;
+  esac
+}
+
+agent_openrc_supervisor_running() {
+  local pid exe
+  [[ -r $OPENRC_PIDFILE ]] && read -r pid < "$OPENRC_PIDFILE" || return 1
+  [[ $pid =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null || return 1
+  exe=$(readlink "/proc/$pid/exe") || return 1
+  [[ $exe == "$INSTALL_DIR/flux_agent" || ${exe##*/} == supervise-daemon ]]
+}
+
+agent_service_active() {
+  if [[ $AGENT_INIT == openrc ]]; then
+    rc-service flux_agent status >/dev/null 2>&1 && agent_openrc_supervisor_running
+  else
+    systemctl is-active --quiet flux_agent
+  fi
+}
+
+agent_service_enabled() {
+  if [[ $AGENT_INIT == openrc ]]; then
+    rc-update show default 2>/dev/null | awk '$1 == "flux_agent" {found=1} END {exit !found}'
+  else
+    systemctl is-enabled --quiet flux_agent
+  fi
+}
+
+agent_start_service() {
+  # OpenRC 在当前进程树中启动监督进程，不能让节点继承安装互斥锁。
+  if [[ $AGENT_INIT == openrc ]]; then rc-service flux_agent start 9>&-
+  else systemctl start flux_agent 9>&-
+  fi
+}
+
+agent_openrc_processes_stopped() {
+  local process exe
+  for process in /proc/[0-9]*; do
+    [[ -d $process ]] || continue
+    exe=$(readlink "$process/exe" 2>/dev/null) || continue
+    if [[ $exe == "$INSTALL_DIR/flux_agent" ]]; then
+      echo "❌ 旧节点进程仍在运行，操作已停止。请先检查 OpenRC 服务状态。" >&2
+      return 1
+    fi
+  done
+  return 0
+}
+
+agent_stop_service() {
+  if [[ $AGENT_INIT == openrc ]]; then
+    if agent_openrc_supervisor_running; then
+      rc-service flux_agent stop || return 1
+      [[ ! -e $OPENRC_PIDFILE ]] || {
+        echo "❌ OpenRC 未清理节点监督进程。" >&2
+        return 1
+      }
+    elif [[ -e $OPENRC_PIDFILE ]]; then
+      rm -f -- "$OPENRC_PIDFILE"
+    elif rc-service flux_agent status >/dev/null 2>&1; then
+      echo "❌ OpenRC 显示服务运行中，但找不到可安全校验的节点进程。" >&2
+      return 1
+    fi
+    agent_openrc_processes_stopped
+  else
+    systemctl stop flux_agent
+  fi
+}
+
+agent_enable_service() {
+  if [[ $AGENT_INIT == openrc ]]; then rc-update add flux_agent default; else systemctl enable flux_agent; fi
+}
+
+agent_disable_service() {
+  if [[ $AGENT_INIT == openrc ]]; then rc-update del flux_agent default; else systemctl disable flux_agent; fi
+}
+
+agent_reload_service_manager() {
+  if [[ $AGENT_INIT == systemd ]]; then systemctl daemon-reload; fi
+}
+
+agent_service_pid() {
+  if [[ $AGENT_INIT == systemd ]]; then
+    systemctl show -p MainPID --value flux_agent
+    return
+  fi
+  local supervisor child children='' exe
+  agent_openrc_supervisor_running || return 1
+  [[ -r $OPENRC_PIDFILE ]] && read -r supervisor < "$OPENRC_PIDFILE" || return 1
+  exe=$(readlink "/proc/$supervisor/exe") || return 1
+  if [[ $exe == "$INSTALL_DIR/flux_agent" ]]; then
+    printf '%s\n' "$supervisor"
+    return
+  fi
+  # supervise-daemon 的 pidfile 记录监督进程，健康检查须核对它的实际节点子进程。
+  [[ ${exe##*/} == supervise-daemon ]] || return 1
+  read -r children < "/proc/$supervisor/task/$supervisor/children" || [[ -n $children ]] || return 1
+  for child in $children; do
+    if [[ $(readlink "/proc/$child/exe" 2>/dev/null) == "$INSTALL_DIR/flux_agent" ]]; then
+      printf '%s\n' "$child"
+      return
+    fi
+  done
+  return 1
+}
 
 get_architecture() {
   case $(uname -m) in
@@ -92,7 +264,7 @@ check_and_install_tcpkill() {
     return 0
   fi
   local distro result=0
-  local -a run=(timeout -k 5s 45s)
+  local -a run=(timeout -k 5 45)
   if [[ $EUID -ne 0 ]]; then
     run+=(sudo)
   fi
@@ -185,12 +357,33 @@ json_string() {
   printf '"%s"' "$escaped"
 }
 
-# 观察 PID 持续存活，避免把 systemd 的短暂 active 当作启动成功。
+# 保留已有配置项，同时让节点服务继承 Go 软内存限制配置。
+agent_write_openrc_conf() {
+  local source="$1" destination="$2"
+  if [[ -f $source ]]; then
+    awk -v value="$MEM_LIMIT" '
+      BEGIN { updated = 0 }
+      /^[[:space:]]*(export[[:space:]]+)?FLUX_AGENT_MEMLIMIT=/ {
+        if (!updated) print "export FLUX_AGENT_MEMLIMIT=\"" value "\""
+        updated = 1
+        next
+      }
+      { print }
+      END {
+        if (!updated) print "export FLUX_AGENT_MEMLIMIT=\"" value "\""
+      }
+    ' "$source" > "$destination"
+  else
+    printf 'export FLUX_AGENT_MEMLIMIT="%s"\n' "$MEM_LIMIT" > "$destination"
+  fi
+}
+
+# 观察 PID 持续存活，避免把服务管理器的短暂 active 当作启动成功。
 wait_for_agent() {
   local attempt pid last_pid= stable=0
   for ((attempt=0; attempt<20; attempt++)); do
-    if systemctl is-active --quiet flux_agent &&
-       pid=$(systemctl show -p MainPID --value flux_agent) && [[ $pid =~ ^[1-9][0-9]*$ ]]; then
+    if agent_service_active &&
+       pid=$(agent_service_pid) && [[ $pid =~ ^[1-9][0-9]*$ ]]; then
       if [[ $pid == "$last_pid" ]]; then
         stable=$((stable + 1))
         [[ $stable == 2 ]] && return 0
@@ -223,8 +416,11 @@ agent_transaction() (
   umask 077
   local mode="$1" work='' unit_work='' changed=0 stopped=0 old_active=0 enabled_here=0
   local write_config=0 write_gost=0 write_unit=0 write_limit=0 rc=0 keep=0
-  local svc="$SERVICE_DIR/flux_agent.service" dropdir="$SERVICE_DIR/flux_agent.service.d"
+  local svc='' conf_file="$OPENRC_CONF_DIR/flux_agent" dropdir="$SERVICE_DIR/flux_agent.service.d"
   local limit_file="$dropdir/99-flux-agent-memory.conf"
+  if [[ $AGENT_INIT == openrc ]]; then svc="$SERVICE_DIR/flux_agent"
+  else svc="$SERVICE_DIR/flux_agent.service"
+  fi
   command -v flock >/dev/null || { echo "节点安装需要 flock（util-linux）。" >&2; exit 1; }
   if [[ $mode == update && ! -f $INSTALL_DIR/flux_agent ]]; then
     echo "❌ flux_agent 未安装，请先选择安装。" >&2
@@ -239,21 +435,27 @@ agent_transaction() (
     trap '' INT TERM
     if [[ $rc != 0 && $changed == 1 ]]; then
       echo "⚠️ 节点操作失败，正在恢复旧版本。" >&2
-      if systemctl stop flux_agent; then
-        if (( enabled_here )); then systemctl disable flux_agent || keep=1; fi
+      if agent_stop_service; then
+        if (( enabled_here )); then agent_disable_service || keep=1; fi
         agent_restore_file "$work/old-agent" "$INSTALL_DIR/flux_agent" || keep=1
         if ((write_config)); then agent_restore_file "$work/old-config" "$INSTALL_DIR/config.json" || keep=1; fi
         if ((write_gost)); then rm -f -- "$INSTALL_DIR/gost.json" || keep=1; fi
         if ((write_unit)); then agent_restore_file "$unit_work/old-unit" "$svc" || keep=1; fi
-        if ((write_limit)); then agent_restore_file "$unit_work/old-limit" "$limit_file" || keep=1; fi
-        systemctl daemon-reload || keep=1
+        if ((write_limit)); then
+          if [[ $AGENT_INIT == openrc ]]; then
+            agent_restore_file "$unit_work/old-limit" "$conf_file" || keep=1
+          else
+            agent_restore_file "$unit_work/old-limit" "$limit_file" || keep=1
+          fi
+        fi
+        agent_reload_service_manager || keep=1
       else
         keep=1
       fi
     fi
     if [[ $rc != 0 && $old_active == 1 ]] && (( changed || stopped )); then
       if ((keep == 0)); then
-        { systemctl start flux_agent && wait_for_agent; } || keep=1
+        { agent_start_service && wait_for_agent; } || keep=1
       fi
     fi
     if ((keep)); then
@@ -291,10 +493,28 @@ agent_transaction() (
   fi
   if [[ ! -f $svc ]]; then
     if [[ $mode == update || -L $svc ]]; then
-      echo "❌ 既有节点缺少预期的 systemd 单元。" >&2; exit 1
+      echo "❌ 既有节点缺少预期的服务单元。" >&2; exit 1
     fi
     write_unit=1
-    cat > "$unit_work/unit" <<EOF || exit 1
+    if [[ $AGENT_INIT == openrc ]]; then
+      cat > "$unit_work/unit" <<EOF || exit 1
+#!/sbin/openrc-run
+
+name="Flux Agent Proxy Service"
+description="Flux Agent proxy node"
+command="$INSTALL_DIR/flux_agent"
+directory="$INSTALL_DIR"
+pidfile="$OPENRC_PIDFILE"
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=5
+respawn_period=60
+export FLUX_AGENT_MEMLIMIT
+output_log=/var/log/flux_agent.log
+error_log=/var/log/flux_agent.log
+EOF
+    else
+      cat > "$unit_work/unit" <<EOF || exit 1
 [Unit]
 Description=Flux_agent Proxy Service
 After=network.target
@@ -308,9 +528,28 @@ Restart=on-failure
 [Install]
 WantedBy=multi-user.target
 EOF
-    chmod 0644 "$unit_work/unit" || exit 1
-  elif [[ -n ${FLUX_AGENT_MEMLIMIT:-} ]] ||
-       { ! grep -q 'GOMEMLIMIT=' "$svc" && ! grep -rqs 'GOMEMLIMIT=' "$dropdir"; }; then
+    fi
+    if [[ $AGENT_INIT == openrc ]]; then chmod 0755 "$unit_work/unit" || exit 1
+    else chmod 0644 "$unit_work/unit" || exit 1
+    fi
+  fi
+
+  if [[ $AGENT_INIT == openrc ]]; then
+    if [[ ! -f $conf_file ]] || [[ -n ${FLUX_AGENT_MEMLIMIT:-} ]] ||
+       ! grep -q 'FLUX_AGENT_MEMLIMIT=' "$conf_file"; then
+      write_limit=1
+      if [[ -e $conf_file || -L $conf_file ]]; then
+        cp -pP -- "$conf_file" "$unit_work/old-limit" || exit 1
+      fi
+      agent_write_openrc_conf "$conf_file" "$unit_work/limit" || exit 1
+      if [[ -f $conf_file && ! -L $conf_file ]]; then
+        chmod "$(stat -c '%a' "$conf_file")" "$unit_work/limit" || exit 1
+      else
+        chmod 0644 "$unit_work/limit" || exit 1
+      fi
+    fi
+  elif (( ! write_unit )) && { [[ -n ${FLUX_AGENT_MEMLIMIT:-} ]] ||
+       { ! grep -q 'GOMEMLIMIT=' "$svc" && ! grep -rqs 'GOMEMLIMIT=' "$dropdir"; }; }; then
     write_limit=1
     if [[ -e $limit_file || -L $limit_file ]]; then
       cp -pP -- "$limit_file" "$unit_work/old-limit" || exit 1
@@ -319,25 +558,27 @@ EOF
     chmod 0644 "$unit_work/limit" || exit 1
   fi
 
-  if systemctl is-active --quiet flux_agent; then old_active=1; fi
+  if agent_service_active; then old_active=1; fi
   if [[ -f $svc ]] || ((old_active)); then
     stopped=1
-    systemctl stop flux_agent || exit 1
+    agent_stop_service || exit 1
   fi
   changed=1
   mv -f -- "$work/agent" "$INSTALL_DIR/flux_agent" || exit 1
   if ((write_config)); then mv -f -- "$work/config.json" "$INSTALL_DIR/config.json" || exit 1; fi
   if ((write_gost)); then mv -f -- "$work/gost.json" "$INSTALL_DIR/gost.json" || exit 1; fi
   if ((write_unit)); then mv -f -- "$unit_work/unit" "$svc" || exit 1; fi
-  if ((write_limit)); then
+  if ((write_limit)) && [[ $AGENT_INIT == openrc ]]; then
+    mv -f -- "$unit_work/limit" "$conf_file" || exit 1
+  elif ((write_limit)); then
     mkdir -p -- "$dropdir" && mv -f -- "$unit_work/limit" "$limit_file" || exit 1
   fi
-  systemctl daemon-reload || exit 1
-  if [[ $mode == install ]] && ! systemctl is-enabled --quiet flux_agent; then
+  agent_reload_service_manager || exit 1
+  if [[ $mode == install ]] && ! agent_service_enabled; then
     enabled_here=1
-    systemctl enable flux_agent || exit 1
+    agent_enable_service || exit 1
   fi
-  systemctl start flux_agent && wait_for_agent || exit 1
+  agent_start_service && wait_for_agent || exit 1
 )
 
 agent_panel_request() {
@@ -378,6 +619,7 @@ agent_use_local_panel() {
 }
 
 install_flux_agent() {
+  agent_prepare_dependencies install || return 1
   get_config_params || return 1
   echo "正在检查面板连通性和节点认证：$SERVER_ADDR"
   if agent_panel_reachable "$SERVER_ADDR"; then
@@ -395,12 +637,14 @@ install_flux_agent() {
 }
 
 update_flux_agent() {
+  agent_prepare_dependencies update || return 1
   agent_transaction update || return 1
   echo "✅ 节点更新完成，服务已通过启动检查。"
 }
 
 # 卸载功能
 uninstall_flux_agent() {
+  agent_prepare_dependencies uninstall || return 1
   echo "🗑️ 开始卸载 flux_agent..."
   
   read -p "确认卸载 flux_agent 吗？此操作将删除所有相关文件 (y/N): " confirm
@@ -409,17 +653,27 @@ uninstall_flux_agent() {
     return 0
   fi
 
-  # 停止并禁用服务
-  if systemctl list-units --full -all | grep -Fq "flux_agent.service"; then
+  local svc
+  if [[ $AGENT_INIT == openrc ]]; then
+    svc="$SERVICE_DIR/flux_agent"
+  else
+    svc="$SERVICE_DIR/flux_agent.service"
+  fi
+  if [[ -f $svc ]] || agent_service_active || agent_service_enabled; then
     echo "🛑 停止并禁用服务..."
-    systemctl stop flux_agent 2>/dev/null
-    systemctl disable flux_agent 2>/dev/null
+    agent_stop_service || { echo "❌ 无法停止 flux_agent 服务。" >&2; return 1; }
+    if agent_service_enabled; then
+      agent_disable_service || { echo "❌ 无法禁用 flux_agent 服务。" >&2; return 1; }
+    fi
   fi
 
-  # 删除服务文件
-  if [[ -f "${SERVICE_DIR}/flux_agent.service" ]]; then
-    rm -f "${SERVICE_DIR}/flux_agent.service"
+  if [[ -f $svc || -L $svc ]]; then
+    rm -f -- "$svc" || return 1
     echo "🧹 删除服务文件"
+  fi
+  if [[ $AGENT_INIT == openrc ]]; then
+    rm -f -- "$OPENRC_CONF_DIR/flux_agent" || return 1
+    agent_reload_service_manager || return 1
   fi
 
   # 删除安装目录
@@ -428,8 +682,7 @@ uninstall_flux_agent() {
     echo "🧹 删除安装目录: $INSTALL_DIR"
   fi
 
-  # 重载 systemd
-  systemctl daemon-reload
+  agent_reload_service_manager || return 1
 
   echo "✅ 卸载完成"
 }

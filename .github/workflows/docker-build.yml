@@ -229,8 +229,125 @@ jobs:
           echo 'The panel did not see the separate node online through its frontend port.' >&2
           exit 1
 
+  smoke-alpine-install:
+    needs: publish-panel-images
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: gost-linux-${{ github.sha }}
+          path: agent-dist
+      - name: Install the panel from Alpine ash with native Compose
+        run: |
+          docker run --rm -i --network host --workdir /panel \
+            --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+            --mount "type=bind,source=$PWD/panel_install.sh,target=/panel/panel_install.sh,readonly" \
+            alpine:3.22 sh -e <<'PANEL'
+          if command -v bash || command -v curl; then exit 1; fi
+          apk add --no-cache docker docker-openrc docker-cli-compose
+          export DOCKER_HOST=unix:///var/run/docker.sock
+          printf "1\n16366\n16365\n" | FLUX_PANEL_PUBLIC=1 sh /panel/panel_install.sh
+          docker compose version
+          curl -fsS http://127.0.0.1:16366/flow/test | grep -qx test
+          PANEL
+      - name: Install, update and remove a node through Alpine OpenRC
+        run: |
+          docker exec springboot-backend sqlite3 /app/data/gost.db \
+            "INSERT INTO node (name,secret,server_ip,port,created_time,status)
+             VALUES ('smoke-alpine','ci-alpine-fixture','127.0.0.1','18082',0,0)"
+          docker run --rm -i --network host \
+            --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+            --mount "type=bind,source=$PWD/install.sh,target=/installer.sh,readonly" \
+            --mount "type=bind,source=$PWD/agent-dist/gost-amd64,target=/gost-amd64,readonly" \
+            alpine:3.22 sh -e <<'NODE'
+          if command -v bash || command -v curl; then exit 1; fi
+          apk add --no-cache docker-cli openrc python3 openssl ca-certificates
+          export DOCKER_HOST=unix:///var/run/docker.sock
+          mkdir -p /run/openrc /usr/local/share/ca-certificates /tmp/flux-smoke-bin
+          touch /run/openrc/softlevel
+          rc-update -u
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' \
+            -keyout /tmp/flux-smoke.key -out /tmp/flux-smoke.crt >/dev/null 2>&1
+          cp /tmp/flux-smoke.crt /usr/local/share/ca-certificates/flux-smoke.crt
+          update-ca-certificates >/dev/null
+          printf '#!/bin/sh\nexit 0\n' > /tmp/flux-smoke-bin/tcpkill
+          chmod +x /tmp/flux-smoke-bin/tcpkill
+          python3 - /gost-amd64 /tmp/flux-smoke.crt /tmp/flux-smoke.key <<'PYTHON' &
+          import http.server
+          import ssl
+          import sys
+
+          binary, cert, key = sys.argv[1:]
+
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  if not self.path.endswith('/gost-amd64'):
+                      self.send_error(404)
+                      return
+                  self.send_response(200)
+                  self.send_header('Content-Length', str(__import__('os').path.getsize(binary)))
+                  self.end_headers()
+                  with open(binary, 'rb') as source:
+                      self.wfile.write(source.read())
+
+              def log_message(self, *_args):
+                  pass
+
+          server = http.server.ThreadingHTTPServer(('127.0.0.1', 18443), Handler)
+          context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+          context.load_cert_chain(cert, key)
+          server.socket = context.wrap_socket(server.socket, server_side=True)
+          server.serve_forever()
+          PYTHON
+          release_server=$!
+          trap 'kill "$release_server" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in $(seq 1 20); do
+            if python3 -c "import socket; socket.create_connection(('127.0.0.1', 18443), timeout=1).close()"; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          [ "$ready" = 1 ]
+          export PATH="/tmp/flux-smoke-bin:$PATH"
+          export FLUX_AGENT_RELEASE_BASE=https://127.0.0.1:18443
+          export FLUX_AGENT_SHA256="$(sha256sum /gost-amd64 | cut -d ' ' -f 1)"
+          sh /installer.sh -a http://127.0.0.1:16366 -s ci-alpine-fixture
+          rc-service flux_agent status
+          rc-update show default | grep -q flux_agent
+          for attempt in $(seq 1 30); do
+            status=$(docker exec springboot-backend sqlite3 /app/data/gost.db \
+              "SELECT status FROM node WHERE name = 'smoke-alpine'")
+            [ "$status" = 1 ] && break
+            sleep 1
+          done
+          [ "$status" = 1 ]
+          config_before=$(sha256sum /etc/flux_agent/config.json | cut -d ' ' -f 1)
+          device_before=$(sha256sum /etc/flux_agent/device.id | cut -d ' ' -f 1)
+          gost_before=$(sha256sum /etc/flux_agent/gost.json | cut -d ' ' -f 1)
+          if printf '2\n' | FLUX_AGENT_SHA256=0000000000000000000000000000000000000000000000000000000000000000 \
+              sh /installer.sh; then
+            echo 'A failed binary checksum unexpectedly replaced the running node.' >&2
+            exit 1
+          fi
+          rc-service flux_agent status
+          printf '2\n' | sh /installer.sh
+          [ "$config_before" = "$(sha256sum /etc/flux_agent/config.json | cut -d ' ' -f 1)" ]
+          [ "$device_before" = "$(sha256sum /etc/flux_agent/device.id | cut -d ' ' -f 1)" ]
+          [ "$gost_before" = "$(sha256sum /etc/flux_agent/gost.json | cut -d ' ' -f 1)" ]
+          printf '3\ny\n' | sh /installer.sh
+          [ ! -e /etc/init.d/flux_agent ]
+          ! rc-update show default | grep -q flux_agent
+          NODE
+
   publish-agent-release:
-    needs: smoke-panel-install
+    needs: [smoke-panel-install, smoke-alpine-install]
     runs-on: ubuntu-latest
     permissions:
       contents: write

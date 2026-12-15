@@ -97,6 +97,52 @@ if command == 'curl':
     record('curl')
     sys.exit(0)
 
+if command == 'apk':
+    assert args[:2] == ['add', '--no-cache']
+    record('apk:add:' + ' '.join(args[2:]))
+    (base / 'dependencies-installed').touch()
+    sys.exit(0)
+
+if command == 'rc-update':
+    if len(args) >= 2 and args[1] == 'flux_agent':
+        record('openrc:' + args[0])
+        enabled = base / 'enabled'
+        if args[0] == 'add':
+            enabled.touch()
+        elif args[0] == 'del':
+            enabled.unlink(missing_ok=True)
+        else:
+            sys.exit(42)
+        sys.exit(0)
+    if args == ['show', 'default']:
+        if (base / 'enabled').exists():
+            print('flux_agent | default')
+        sys.exit(0)
+    assert args == ['add', 'docker', 'default']
+    record('rc-update:' + ' '.join(args))
+    sys.exit(0)
+
+if command == 'rc-service':
+    if args[0] == 'flux_agent':
+        action = args[1]
+        record('openrc:' + action)
+        active = base / 'active'
+        if action == 'status':
+            sys.exit(not active.exists())
+        elif action == 'start':
+            if not state.get('agent_health_fails') or (base / 'agent/flux_agent').read_text() != 'new binary':
+                active.touch()
+                (base / 'run/flux_agent.pid').write_text('123\n')
+        elif action == 'stop':
+            active.unlink(missing_ok=True)
+            (base / 'run/flux_agent.pid').unlink(missing_ok=True)
+        else:
+            sys.exit(42)
+        sys.exit(0)
+    assert args == ['docker', 'start']
+    record('rc-service:' + ' '.join(args))
+    sys.exit(0)
+
 if command == 'apt-get':
     action = args[2]
     record('apt:' + action)
@@ -115,6 +161,13 @@ if args[:4] == ['--host', 'unix:///var/run/docker.sock', 'container', 'inspect']
     print('16365')
     sys.exit(0)
 if args == ['info']:
+    if state.get('docker_stopped'):
+        record('docker:info')
+    if state.get('docker_stopped') and 'rc-service:docker start' not in (base / 'events').read_text().splitlines():
+        sys.exit(1)
+    sys.exit(0)
+if args == ['context', 'show']:
+    print('default')
     sys.exit(0)
 if args[:2] == ['compose', 'version']:
     sys.exit(0)
@@ -188,9 +241,9 @@ class Installers(unittest.TestCase):
         self.cli = self.bin / 'docker'
         self.cli.write_text(FIXTURE_CLI)
         self.cli.chmod(0o700)
-        for command in ('systemctl', 'curl', 'apt-get'):
+        for command in ('systemctl', 'curl', 'apt-get', 'apk', 'rc-service', 'rc-update'):
             (self.bin / command).symlink_to(self.cli)
-        for command, text in [('tcpkill', 'exit 0'), ('sleep', 'exit 0'),
+        for command, text in [('tcpkill', 'exit 0'), ('supervise-daemon', 'exit 0'), ('sleep', 'exit 0'),
                               ('uname', 'if [[ $1 == -s ]]; then echo Linux; else echo x86_64; fi')]:
             stub = self.bin / command
             stub.write_text('#!/bin/bash\n' + text + '\n')
@@ -243,6 +296,34 @@ class Installers(unittest.TestCase):
             }
             main''', '_', str(ROOT / 'panel_install.sh')], '1\n\n\n', ok)
 
+    def panel_alpine_bootstraps_local_docker(self):
+        self.set_state(missing_compose=True, docker_stopped=True)
+        return self.exec_script(['-c', '''source "$1"
+            panel_apk_supported() { return 0; }
+            command() {
+                if [[ $1 == -v && ! -f $FIXTURE/dependencies-installed ]]; then
+                    case $2 in python3|openssl|docker) return 1;; esac
+                fi
+                builtin command "$@"
+            }
+            panel_install_packages install''', '_', str(ROOT / 'panel_install.sh')], '', True)
+
+    def test_panel_alpine_installs_dependencies_and_starts_docker(self):
+        result = self.panel_alpine_bootstraps_local_docker()
+        events = self.events()
+        apk_event = next(event for event in events if event.startswith('apk:add:'))
+        self.assertEqual(set(apk_event.split(':', 2)[2].split()), {
+            'python3', 'openssl', 'docker', 'docker-openrc', 'docker-cli-compose',
+        })
+        enabled = events.index('rc-update:add docker default')
+        first_probe = events.index('docker:info', enabled + 1)
+        started = events.index('rc-service:docker start', first_probe + 1)
+        ready = events.index('docker:info', started + 1)
+        self.assertLess(enabled, first_probe)
+        self.assertLess(first_probe, started)
+        self.assertLess(started, ready)
+        self.assertIn('正在安装依赖', result.stdout)
+
     def test_install_bootstraps_dependencies_then_starts_panel(self):
         self.set_state(missing_compose=True)
         self.panel_with_missing_dependencies()
@@ -263,8 +344,34 @@ class Installers(unittest.TestCase):
         (self.base / 'unit').mkdir(exist_ok=True)
         digest = hashlib.sha256(b'new binary').hexdigest()
         return self.exec_script(['-c', '''source "$1"; INSTALL_DIR="$FIXTURE/agent";
-            SERVICE_DIR="$FIXTURE/unit"; main''', '_', str(ROOT / 'install.sh')],
+            SERVICE_DIR="$FIXTURE/unit"; AGENT_INIT=systemd; main''', '_', str(ROOT / 'install.sh')],
             choice, ok, FLUX_AGENT_SHA256=digest, **env)
+
+    def agent_openrc(self, choice, ok=True, **env):
+        for name in ('agent', 'unit', 'conf.d', 'run'):
+            (self.base / name).mkdir(exist_ok=True)
+        digest = hashlib.sha256(b'new binary').hexdigest()
+        return self.exec_script(['-c', '''source "$1"; INSTALL_DIR="$FIXTURE/agent";
+            SERVICE_DIR="$FIXTURE/unit"; OPENRC_CONF_DIR="$FIXTURE/conf.d";
+            OPENRC_PIDFILE="$FIXTURE/run/flux_agent.pid"; AGENT_INIT=openrc;
+            agent_openrc_supervisor_running() { [[ -f "$FIXTURE/active" ]]; }
+            agent_service_pid() { agent_openrc_supervisor_running && printf '123\\n'; }
+            main''', '_', str(ROOT / 'install.sh')],
+            choice, ok, FLUX_AGENT_SHA256=digest, **env)
+
+    def legacy_openrc_agent(self, **state):
+        for name in ('agent', 'unit', 'conf.d', 'run'):
+            (self.base / name).mkdir(exist_ok=True)
+        (self.base / 'agent/flux_agent').write_text('old binary')
+        (self.base / 'agent/config.json').write_text('{"config":true}')
+        (self.base / 'agent/gost.json').write_text('{"historical":true}')
+        (self.base / 'agent/device.id').write_text('fixture-device-id')
+        (self.base / 'unit/flux_agent').write_text('#!/sbin/openrc-run\ncommand=/unused/flux_agent\n')
+        (self.base / 'conf.d/flux_agent').write_text('export CUSTOM_SETTING="preserved"\n')
+        (self.base / 'run/flux_agent.pid').write_text('123\n')
+        (self.base / 'active').touch()
+        (self.base / 'enabled').touch()
+        self.set_state(**state)
 
     def legacy_panel(self, dual=False, strong=False, wrong_project=False, **state):
         name = 'v6' if dual else 'v4'
@@ -523,6 +630,69 @@ class Installers(unittest.TestCase):
         self.assertTrue((self.base / 'active').exists())
         self.assertFalse((self.base / 'unit/flux_agent.service.d/99-flux-agent-memory.conf').exists())
         self.assertEqual(self.events().count('systemctl:start'), 2)
+
+    def test_openrc_install_and_update_keep_node_state(self):
+        self.agent_openrc('1\n[::1]:6365\nfixture-agent-secret-123\n')
+        service = self.base / 'unit/flux_agent'
+        config = self.base / 'agent/config.json'
+        gost = self.base / 'agent/gost.json'
+        device = self.base / 'agent/device.id'
+        conf = self.base / 'conf.d/flux_agent'
+        self.assertEqual(service.stat().st_mode & 0o777, 0o755)
+        self.assertIn('command="' + str(self.base / 'agent/flux_agent') + '"', service.read_text())
+        self.assertIn('supervisor=supervise-daemon', service.read_text())
+        self.assertEqual(conf.stat().st_mode & 0o777, 0o644)
+        self.assertIn('FLUX_AGENT_MEMLIMIT="512MiB"', conf.read_text())
+        self.assertTrue((self.base / 'enabled').exists())
+        self.assertTrue((self.base / 'active').exists())
+
+        device.write_text('fixture-device-id')
+        gost.write_text('{"historical":true}')
+        original_config = config.read_text()
+        self.agent_openrc('2\n')
+        self.assertEqual((self.base / 'agent/flux_agent').read_text(), 'new binary')
+        self.assertEqual(config.read_text(), original_config)
+        self.assertEqual(gost.read_text(), '{"historical":true}')
+        self.assertEqual(device.read_text(), 'fixture-device-id')
+        self.assertTrue((self.base / 'enabled').exists())
+        self.assertTrue((self.base / 'active').exists())
+        self.assertEqual(self.events().count('openrc:add'), 1)
+        self.assertGreaterEqual(self.events().count('openrc:start'), 2)
+        self.assertFalse(any(event.startswith('systemctl:') for event in self.events()))
+
+    def test_openrc_health_failure_restores_running_node_and_conf(self):
+        self.legacy_openrc_agent(agent_health_fails=True)
+        original_conf = (self.base / 'conf.d/flux_agent').read_text()
+        self.agent_openrc('2\n', ok=False)
+        self.assertEqual((self.base / 'agent/flux_agent').read_text(), 'old binary')
+        self.assertEqual((self.base / 'agent/config.json').read_text(), '{"config":true}')
+        self.assertEqual((self.base / 'agent/gost.json').read_text(), '{"historical":true}')
+        self.assertEqual((self.base / 'agent/device.id').read_text(), 'fixture-device-id')
+        self.assertEqual((self.base / 'unit/flux_agent').read_text(),
+                         '#!/sbin/openrc-run\ncommand=/unused/flux_agent\n')
+        self.assertEqual((self.base / 'conf.d/flux_agent').read_text(), original_conf)
+        self.assertTrue((self.base / 'active').exists())
+        self.assertTrue((self.base / 'enabled').exists())
+        self.assertGreaterEqual(self.events().count('openrc:start'), 2)
+
+    def test_openrc_bad_digest_keeps_running_service(self):
+        self.legacy_openrc_agent(bad_digest=True)
+        self.agent_openrc('2\n', ok=False)
+        self.assertEqual((self.base / 'agent/flux_agent').read_text(), 'old binary')
+        self.assertEqual((self.base / 'agent/config.json').read_text(), '{"config":true}')
+        self.assertTrue((self.base / 'active').exists())
+        self.assertNotIn('openrc:stop', self.events())
+
+    def test_openrc_uninstall_removes_service_and_runlevel(self):
+        self.legacy_openrc_agent()
+        self.agent_openrc('3\ny\n')
+        self.assertFalse((self.base / 'unit/flux_agent').exists())
+        self.assertFalse((self.base / 'conf.d/flux_agent').exists())
+        self.assertFalse((self.base / 'agent').exists())
+        self.assertFalse((self.base / 'enabled').exists())
+        self.assertFalse((self.base / 'active').exists())
+        self.assertIn('openrc:del', self.events())
+        self.assertIn('openrc:stop', self.events())
 
 
 if __name__ == '__main__':

@@ -1,8 +1,20 @@
-#!/bin/bash
+#!/bin/sh
+# Alpine 默认使用 ash；在解释 Bash 语法前补齐 Bash 并重新执行。
+if [ -z "${BASH_VERSION:-}" ]; then
+  if ! command -v bash >/dev/null 2>&1; then
+    if [ "$(id -u)" != 0 ] || ! command -v apk >/dev/null 2>&1; then
+      echo '请先安装 Bash，或在 Alpine 上以 root 运行此脚本。' >&2
+      exit 1
+    fi
+    apk add --no-cache bash curl ca-certificates || exit 1
+  fi
+  exec bash "$0" "$@"
+fi
+
 # 在面板自己的 Compose 目录运行，使用 Compose v2/v5、Python 3 和 OpenSSL。
 # 优先使用邻接模板；内置同版本模板允许单文件分发。所有来源均校验固定摘要。
 COMPOSE_REPO=liang0222/flux-panel
-COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r10}
+COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r11}
 PANEL_HEALTH_TIMEOUT=${FLUX_PANEL_HEALTH_TIMEOUT:-270}
 
 panel_error() { echo "❌ $*" >&2; return 1; }
@@ -13,8 +25,19 @@ panel_apt_supported() (
   ((EUID == 0)) && [[ $ID == debian || $ID == ubuntu ]] && command -v apt-get >/dev/null
 )
 
+panel_apk_supported() (
+  local ID=''
+  [[ -r /etc/os-release ]] && . /etc/os-release
+  ((EUID == 0)) && [[ $ID == alpine ]] && command -v apk >/dev/null
+)
+
 panel_install_packages() {
-  local mode="$1" fresh_engine=0
+  local mode="$1" fresh_engine=0 alpine=0 local_docker=1 docker_openrc=0
+  panel_apk_supported && alpine=1
+  [[ -z ${DOCKER_HOST:-}${DOCKER_CONTEXT:-} ]] || local_docker=0
+  if ((alpine && local_docker)) && command -v docker >/dev/null; then
+    [[ $(docker context show 2>/dev/null) == default ]] || local_docker=0
+  fi
   local packages=()
   command -v python3 >/dev/null || packages+=(python3)
   if [[ $mode == install ]]; then
@@ -22,23 +45,59 @@ panel_install_packages() {
   fi
   command -v curl >/dev/null || packages+=(curl ca-certificates)
   if ! command -v docker >/dev/null; then
-    [[ -z ${DOCKER_HOST:-}${DOCKER_CONTEXT:-} ]] ||
-      { panel_error '已指定 Docker 连接目标，请先安装对应的 Docker CLI。'; return 1; }
-    packages+=(docker.io)
-    fresh_engine=1
+    if ((alpine)); then
+      if ((local_docker)); then
+        packages+=(docker docker-openrc)
+        docker_openrc=1
+      else
+        packages+=(docker-cli)
+      fi
+    else
+      [[ -z ${DOCKER_HOST:-}${DOCKER_CONTEXT:-} ]] ||
+        { panel_error '已指定 Docker 连接目标，请先安装对应的 Docker CLI。'; return 1; }
+      packages+=(docker.io)
+    fi
+    ((local_docker)) && fresh_engine=1
   fi
-  (("${#packages[@]}")) || return 0
-  if [[ $mode == uninstall ]] || ! panel_apt_supported; then
-    panel_error "缺少依赖：${packages[*]}。Debian / Ubuntu 请用 root 运行安装；其他环境请先安装这些依赖。"
-    return 1
+  if ((alpine && local_docker && docker_openrc == 0)) && [[ $mode != uninstall && ! -x /etc/init.d/docker ]]; then
+    packages+=(docker-openrc)
   fi
-  echo "⬇️ 正在安装依赖：${packages[*]}"
-  apt-get -o DPkg::Lock::Timeout=60 update &&
-    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -o DPkg::Lock::Timeout=60 \
-      install -y --no-upgrade --no-install-recommends "${packages[@]}" </dev/null ||
-    { panel_error '依赖安装失败，请检查 APT 软件源及上方错误后重试。'; return 1; }
-  hash -r
-  if ((fresh_engine)) && ! docker info >/dev/null 2>&1 && command -v systemctl >/dev/null; then
+  if ((alpine)) && { ! command -v docker >/dev/null || ! panel_compose_supported docker compose; }; then
+    packages+=(docker-cli-compose)
+  fi
+  if (("${#packages[@]}")); then
+    if [[ $mode == uninstall ]] || { ((alpine == 0)) && ! panel_apt_supported; }; then
+      panel_error "缺少依赖：${packages[*]}。Debian / Ubuntu / Alpine 请用 root 运行安装；其他环境请先安装这些依赖。"
+      return 1
+    fi
+    echo "⬇️ 正在安装依赖：${packages[*]}"
+    if ((alpine)); then
+      apk add --no-cache "${packages[@]}" </dev/null ||
+        { panel_error '依赖安装失败，请检查 Alpine 的 main 和 community 软件源及上方错误后重试。'; return 1; }
+    else
+      apt-get -o DPkg::Lock::Timeout=60 update &&
+        DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -o DPkg::Lock::Timeout=60 \
+        install -y --no-upgrade --no-install-recommends "${packages[@]}" </dev/null ||
+        { panel_error '依赖安装失败，请检查 APT 软件源及上方错误后重试。'; return 1; }
+    fi
+    hash -r
+  fi
+  if ((alpine && local_docker)) && [[ $mode != uninstall ]]; then
+    command -v rc-service >/dev/null && command -v rc-update >/dev/null ||
+      { panel_error 'Alpine 主机需要运行 OpenRC，容器环境请连接已有 Docker 服务。'; return 1; }
+    rc-update add docker default ||
+      { panel_error 'Docker 开机启动配置失败。'; return 1; }
+    if ! docker info >/dev/null 2>&1; then
+      rc-service docker start || { panel_error 'Docker 服务启动失败。'; return 1; }
+      local attempt
+      for ((attempt = 0; attempt < 15; attempt++)); do
+        docker info >/dev/null 2>&1 && break
+        sleep 1
+      done
+    fi
+    [[ -S /var/run/docker.sock ]] && docker info >/dev/null 2>&1 ||
+      { panel_error 'Alpine Docker 服务未就绪，或缺少 /var/run/docker.sock。'; return 1; }
+  elif ((fresh_engine)) && ! docker info >/dev/null 2>&1 && command -v systemctl >/dev/null; then
     systemctl start docker || { panel_error 'Docker 服务启动失败。'; return 1; }
   fi
 }
@@ -135,7 +194,7 @@ sys.stdout.write(text)
 ' "$variant" <<'FLUX_COMPOSE_TEMPLATE'
 services:
   backend:
-    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r10}
+    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r11}
     # SQLite 统计任务只允许单实例；同一数据卷不得再挂载给其他后端。
     scale: 1
     container_name: springboot-backend
@@ -175,7 +234,7 @@ services:
       start_period: 60s
 
   frontend:
-    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r10}
+    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r11}
     container_name: vite-frontend
     restart: unless-stopped
     ports:
@@ -219,9 +278,9 @@ FLUX_COMPOSE_TEMPLATE
 panel_download_compose() {
   local file="$1" variant="$2" name="docker-compose-$2.yml" expected actual url mirror script_dir
   if [[ $variant == v4 ]]; then
-    expected=${FLUX_COMPOSE_SHA256_V4:-ac232a47266092399bef11dc05a1b1dc1a7cd9ac56be68bf095ebc044ae0f36d}
+    expected=${FLUX_COMPOSE_SHA256_V4:-53021f219ceb6bc4940508130bbe5c4ea2291f7d533ff06528d8bacd4682c122}
   else
-    expected=${FLUX_COMPOSE_SHA256_V6:-e4bc7e9e1e9cb58097469fb663d936bb138c92022cbc1e7190843c46ec10541a}
+    expected=${FLUX_COMPOSE_SHA256_V6:-479fa49b521256b1e7ca394cf9a83c4fe4cb22d0a70ba728ea733960daeaaa67}
   fi
   [[ $expected =~ ^[0-9a-f]{64}$ && $COMPOSE_REF =~ ^[A-Za-z0-9._/-]+$ ]] ||
     { panel_error 'Compose ref 或 SHA-256 无效。'; return 1; }
