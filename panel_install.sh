@@ -62,6 +62,11 @@ panel_install_packages() {
   if ((alpine && local_docker && docker_openrc == 0)) && [[ $mode != uninstall && ! -x /etc/init.d/docker ]]; then
     packages+=(docker-openrc)
   fi
+  if ((alpine && local_docker)) && [[ $mode != uninstall ]] && {
+    ! command -v rc-service >/dev/null || ! command -v rc-update >/dev/null
+  }; then
+    packages+=(openrc)
+  fi
   if ((alpine)) && { ! command -v docker >/dev/null || ! panel_compose_supported docker compose; }; then
     packages+=(docker-cli-compose)
   fi

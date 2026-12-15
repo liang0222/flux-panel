@@ -302,7 +302,7 @@ class Installers(unittest.TestCase):
             panel_apk_supported() { return 0; }
             command() {
                 if [[ $1 == -v && ! -f $FIXTURE/dependencies-installed ]]; then
-                    case $2 in python3|openssl|docker) return 1;; esac
+                    case $2 in python3|openssl|docker|rc-service|rc-update) return 1;; esac
                 fi
                 builtin command "$@"
             }
@@ -313,7 +313,7 @@ class Installers(unittest.TestCase):
         events = self.events()
         apk_event = next(event for event in events if event.startswith('apk:add:'))
         self.assertEqual(set(apk_event.split(':', 2)[2].split()), {
-            'python3', 'openssl', 'docker', 'docker-openrc', 'docker-cli-compose',
+            'python3', 'openssl', 'docker', 'docker-openrc', 'docker-cli-compose', 'openrc',
         })
         enabled = events.index('rc-update:add docker default')
         first_probe = events.index('docker:info', enabled + 1)
