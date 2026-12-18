@@ -477,8 +477,8 @@ class Installers(unittest.TestCase):
                 self.assertEqual({key: v['name'] for key, v in model['volumes'].items()},
                                  {'sqlite_data': 'sqlite_data', 'backend_logs': 'backend_logs'})
                 network = model['networks']['gost-network']
-                self.assertNotIn('name', network)
-                self.assertNotIn('ipam', network)
+                self.assertEqual(network['name'], 'test-config_gost-network')
+                self.assertEqual(network.get('ipam'), {})
 
     def test_panel_install_v4(self):
         self.panel('1\n\n\n')
