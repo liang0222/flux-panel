@@ -598,7 +598,7 @@ class Installers(unittest.TestCase):
 
     def test_panel_new_install_can_clean_conflicts_and_continue(self):
         self.legacy_new_owner_conflicts()
-        self.panel('1\n\n\ny\n')
+        self.panel('1\ny\n\n\n')
         self.assertIn('docker:rm', self.events())
         self.assertIn('docker:volume-rm', self.events())
         self.assertIn('compose:pull', self.events())
