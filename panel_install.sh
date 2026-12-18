@@ -564,8 +564,8 @@ panel_new_owner() {
   local project_conflicts name_conflicts volumes all_ids volume users user confirm
   # Docker 返回错误时立即停工，不把 daemon 不可达解释为“没有对象”。
   project_conflicts=$(docker ps -aq --filter "label=com.docker.compose.project=$PANEL_PROJECT") || return 1
-  name_conflicts=$(docker ps -aq --filter 'name=^/springboot-backend$' --filter 'name=^/vite-frontend$') || return 1
-  volumes=$(docker volume ls -q --filter 'name=^sqlite_data$' --filter 'name=^backend_logs$') || return 1
+  name_conflicts=$(docker ps -aq --filter 'name=^/(springboot-backend|vite-frontend)$') || return 1
+  volumes=$(docker volume ls -q --filter 'name=^(sqlite_data|backend_logs)$') || return 1
   [[ -z ${project_conflicts}${name_conflicts}${volumes} ]] && return 0
 
   echo '⚠️ 新安装检测到可能属于旧部署的 Docker 资源：' >&2
@@ -594,8 +594,8 @@ panel_new_owner() {
   done
 
   project_conflicts=$(docker ps -aq --filter "label=com.docker.compose.project=$PANEL_PROJECT") || return 1
-  name_conflicts=$(docker ps -aq --filter 'name=^/springboot-backend$' --filter 'name=^/vite-frontend$') || return 1
-  volumes=$(docker volume ls -q --filter 'name=^sqlite_data$' --filter 'name=^backend_logs$') || return 1
+  name_conflicts=$(docker ps -aq --filter 'name=^/(springboot-backend|vite-frontend)$') || return 1
+  volumes=$(docker volume ls -q --filter 'name=^(sqlite_data|backend_logs)$') || return 1
   [[ -z ${project_conflicts}${name_conflicts}${volumes} ]] ||
     { panel_error '清理后仍检测到冲突资源，未继续安装。'; return 1; }
 }
