@@ -331,7 +331,7 @@ class FlowControllerBatchTest {
     @Test
     @DisplayName("超大数字服务 ID 只跳过该行，不丢弃整批上报")
     void ignoresOutOfRangeServiceId() {
-        var result = controller.uploadFlowData(body("999999999999999999999999_2_5"), SECRET);
+        var result = controller.uploadFlowData(body("999999999999999999999999_2_5"), SECRET, null);
 
         assertEquals(200, result.getStatusCode().value());
         assertEquals("ok", result.getBody());
