@@ -62,13 +62,13 @@ public class FlowRateService {
         long outRate = 0L;
         Set<Integer> activeUsers = new HashSet<>();
         for (RealtimeFlowTracker.ForwardRate rate : rates) {
-            inRate += rate.getInRate();
-            outRate += rate.getOutRate();
+            inRate = saturatingAdd(inRate, rate.getInRate());
+            outRate = saturatingAdd(outRate, rate.getOutRate());
             if (rate.getUserId() != null) {
                 activeUsers.add(rate.getUserId());
             }
         }
-        long totalRate = inRate + outRate;
+        long totalRate = saturatingAdd(inRate, outRate);
 
         FlowRateDto dto = new FlowRateDto();
         dto.setWindowSeconds(RealtimeFlowTracker.WINDOW_SECONDS);
@@ -152,7 +152,7 @@ public class FlowRateService {
             if (rate.getUserId() == null) {
                 continue;
             }
-            userRates.merge(rate.getUserId(), rate.getTotalRate(), Long::sum);
+            userRates.merge(rate.getUserId(), rate.getTotalRate(), FlowRateService::saturatingAdd);
             userNames.putIfAbsent(rate.getUserId(), rate.getUserName());
         }
         Map.Entry<Integer, Long> top = userRates.entrySet().stream()
@@ -173,6 +173,13 @@ public class FlowRateService {
             return 0D;
         }
         return Math.round(value * 10000.0 / total) / 100.0;
+    }
+
+    private static long saturatingAdd(long left, long right) {
+        if (right > 0 && left > Long.MAX_VALUE - right) {
+            return Long.MAX_VALUE;
+        }
+        return left + right;
     }
 
 }

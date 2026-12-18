@@ -58,7 +58,9 @@ public class RealtimeFlowTracker {
      * 记录一次上报增量（指定时间戳，便于测试）
      */
     void record(long forwardId, Integer userId, String userName, long inBytes, long outBytes, long timestamp) {
-        if (inBytes <= 0 && outBytes <= 0) {
+        long safeInBytes = Math.max(inBytes, 0L);
+        long safeOutBytes = Math.max(outBytes, 0L);
+        if (safeInBytes == 0L && safeOutBytes == 0L) {
             return;
         }
         for (;;) {
@@ -77,7 +79,7 @@ public class RealtimeFlowTracker {
                 }
                 bucket.userId = userId;
                 bucket.userName = userName;
-                bucket.samples.addLast(new Sample(timestamp, inBytes, outBytes));
+                bucket.samples.addLast(new Sample(timestamp, safeInBytes, safeOutBytes));
                 trim(bucket, timestamp - RETENTION_MS);
                 return;
             }
@@ -233,7 +235,14 @@ public class RealtimeFlowTracker {
         }
 
         public long getTotalRate() {
-            return inRate + outRate;
+            return saturatingAdd(inRate, outRate);
+        }
+
+        private static long saturatingAdd(long left, long right) {
+            if (right > 0 && left > Long.MAX_VALUE - right) {
+                return Long.MAX_VALUE;
+            }
+            return left + right;
         }
     }
 

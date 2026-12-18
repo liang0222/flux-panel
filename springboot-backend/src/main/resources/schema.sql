@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS forward_flow_statistics (
 
 CREATE INDEX IF NOT EXISTS idx_forward_flow_statistics_time ON forward_flow_statistics (created_time);
 CREATE INDEX IF NOT EXISTS idx_forward_flow_statistics_forward ON forward_flow_statistics (forward_id, created_time);
+CREATE INDEX IF NOT EXISTS idx_forward_flow_statistics_forward_id ON forward_flow_statistics (forward_id, id);
 
 CREATE TABLE IF NOT EXISTS node (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

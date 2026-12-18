@@ -3,6 +3,7 @@ package com.admin.common.task;
 import com.admin.common.dto.ConfigItem;
 import com.admin.entity.Forward;
 import com.admin.entity.Tunnel;
+import com.admin.entity.SpeedLimit;
 import com.admin.service.ForwardService;
 import com.admin.service.NodeService;
 import com.admin.service.SpeedLimitService;
@@ -158,5 +159,26 @@ class CheckGostConfigAsyncOrphanTest {
         assertEquals(Collections.singletonList("x_tls"), new ArrayList<>(orphans.get(0)));
         verify(forwardService, never()).listByIds(any());
         verify(tunnelService, never()).listByIds(any());
+    }
+
+    @Test
+    void limiterLookupIsBatchedAndMalformedNamesAreIgnored() {
+        SpeedLimit existing = new SpeedLimit();
+        existing.setId(3L);
+        when(speedLimitService.listByIds(any())).thenReturn(Collections.singletonList(existing));
+
+        List<Long> orphans = task.findOrphanLimiterIds(Arrays.asList(
+                item("3"), item("9"), item("not-a-number"), item("9")));
+
+        assertEquals(Collections.singletonList(9L), orphans);
+        verify(speedLimitService, times(1)).listByIds(any());
+        verify(speedLimitService, never()).getById(any());
+    }
+
+    @Test
+    void limiterLookupFailureDoesNotDeleteAnything() {
+        when(speedLimitService.listByIds(any())).thenThrow(new RuntimeException("db down"));
+
+        assertTrue(task.findOrphanLimiterIds(Collections.singletonList(item("9"))).isEmpty());
     }
 }

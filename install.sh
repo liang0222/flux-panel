@@ -3,18 +3,23 @@
 # Alpine 默认使用 ash。先补齐 Bash，再进入下面的事务式安装流程。
 if [ -z "${BASH_VERSION:-}" ]; then
   if ! command -v bash >/dev/null 2>&1; then
-    if [ "$(id -u)" != 0 ] || ! command -v apk >/dev/null 2>&1; then
-      echo '❌ 请先安装 Bash，或在 Alpine 中使用 root 运行此脚本。' >&2
+    if [ "$(id -u)" = 0 ] && command -v apk >/dev/null 2>&1; then
+      apk add --no-cache bash curl ca-certificates flock || exit 1
+    elif [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null 2>&1; then
+      apt-get -o DPkg::Lock::Timeout=60 update &&
+        DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -o DPkg::Lock::Timeout=60 \
+          install -y --no-install-recommends bash curl ca-certificates util-linux || exit 1
+    else
+      echo '❌ 请以 root 运行，或先安装 Bash。支持 Alpine apk 和 Debian/Ubuntu apt-get。' >&2
       exit 1
     fi
-    apk add --no-cache bash curl ca-certificates flock || exit 1
   fi
   exec bash "$0" "$@"
 fi
 
 # 发布任务会用构建产物核对脚本内固定的 SHA-256；镜像站只负责传输。
 AGENT_REPO="liang0222/flux-panel"
-AGENT_RELEASE_TAG="2.0.7-beta-r12"
+AGENT_RELEASE_TAG="2.0.7-beta-r13"
 INSTALL_DIR="/etc/flux_agent"
 SERVICE_DIR="/etc/systemd/system"
 OPENRC_CONF_DIR="/etc/conf.d"
@@ -43,6 +48,28 @@ agent_prepare_dependencies() {
       }
       echo "⬇️ 正在安装 Alpine 依赖：${packages[*]}"
       apk add --no-cache "${packages[@]}" || return 1
+      hash -r
+    fi
+  elif [[ $mode != uninstall ]]; then
+    # Debian/Ubuntu 精简系统可能缺少下载、证书或安装互斥所需的依赖。
+    command -v curl >/dev/null || packages+=(curl)
+    if [[ ! -s /etc/ssl/certs/ca-certificates.crt && ! -s /etc/ssl/cert.pem ]]; then
+      packages+=(ca-certificates)
+    fi
+    command -v flock >/dev/null || packages+=(util-linux)
+    if (( ${#packages[@]} )); then
+      [[ $EUID == 0 ]] || {
+        echo "❌ 缺少依赖：${packages[*]}，请使用 root 安装后重试。" >&2
+        return 1
+      }
+      command -v apt-get >/dev/null 2>&1 || {
+        echo "❌ 缺少依赖：${packages[*]}，请先手动安装。" >&2
+        return 1
+      }
+      echo "⬇️ 正在安装节点依赖：${packages[*]}"
+      apt-get -o DPkg::Lock::Timeout=60 update &&
+        DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -o DPkg::Lock::Timeout=60 \
+          install -y --no-install-recommends "${packages[@]}" || return 1
       hash -r
     fi
   fi

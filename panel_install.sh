@@ -2,11 +2,16 @@
 # Alpine 默认使用 ash；在解释 Bash 语法前补齐 Bash 并重新执行。
 if [ -z "${BASH_VERSION:-}" ]; then
   if ! command -v bash >/dev/null 2>&1; then
-    if [ "$(id -u)" != 0 ] || ! command -v apk >/dev/null 2>&1; then
-      echo '请先安装 Bash，或在 Alpine 上以 root 运行此脚本。' >&2
+    if [ "$(id -u)" = 0 ] && command -v apk >/dev/null 2>&1; then
+      apk add --no-cache bash curl ca-certificates || exit 1
+    elif [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null 2>&1; then
+      apt-get -o DPkg::Lock::Timeout=60 update &&
+        DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -o DPkg::Lock::Timeout=60 \
+          install -y --no-install-recommends bash curl ca-certificates || exit 1
+    else
+      echo '请以 root 运行，或先安装 Bash。支持 Alpine apk 和 Debian/Ubuntu apt-get。' >&2
       exit 1
     fi
-    apk add --no-cache bash curl ca-certificates || exit 1
   fi
   exec bash "$0" "$@"
 fi
@@ -14,7 +19,7 @@ fi
 # 在面板自己的 Compose 目录运行，使用 Compose v2/v5、Python 3 和 OpenSSL。
 # 优先使用邻接模板；内置同版本模板允许单文件分发。所有来源均校验固定摘要。
 COMPOSE_REPO=liang0222/flux-panel
-COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r12}
+COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r13}
 PANEL_HEALTH_TIMEOUT=${FLUX_PANEL_HEALTH_TIMEOUT:-270}
 
 panel_error() { echo "❌ $*" >&2; return 1; }
@@ -32,7 +37,7 @@ panel_apk_supported() (
 )
 
 panel_install_packages() {
-  local mode="$1" fresh_engine=0 alpine=0 local_docker=1 docker_openrc=0
+  local mode="$1" alpine=0 local_docker=1 docker_openrc=0
   panel_apk_supported && alpine=1
   [[ -z ${DOCKER_HOST:-}${DOCKER_CONTEXT:-} ]] || local_docker=0
   if ((alpine && local_docker)) && command -v docker >/dev/null; then
@@ -43,7 +48,10 @@ panel_install_packages() {
   if [[ $mode == install ]]; then
     command -v openssl >/dev/null || packages+=(openssl)
   fi
-  command -v curl >/dev/null || packages+=(curl ca-certificates)
+  command -v curl >/dev/null || packages+=(curl)
+  if [[ ! -s /etc/ssl/certs/ca-certificates.crt && ! -s /etc/ssl/cert.pem ]]; then
+    packages+=(ca-certificates)
+  fi
   if ! command -v docker >/dev/null; then
     if ((alpine)); then
       if ((local_docker)); then
@@ -57,7 +65,6 @@ panel_install_packages() {
         { panel_error '已指定 Docker 连接目标，请先安装对应的 Docker CLI。'; return 1; }
       packages+=(docker.io)
     fi
-    ((local_docker)) && fresh_engine=1
   fi
   if ((alpine && local_docker && docker_openrc == 0)) && [[ $mode != uninstall && ! -x /etc/init.d/docker ]]; then
     packages+=(docker-openrc)
@@ -102,8 +109,15 @@ panel_install_packages() {
     fi
     [[ -S /var/run/docker.sock ]] && docker info >/dev/null 2>&1 ||
       { panel_error 'Alpine Docker 服务未就绪，或缺少 /var/run/docker.sock。'; return 1; }
-  elif ((fresh_engine)) && ! docker info >/dev/null 2>&1 && command -v systemctl >/dev/null; then
+  elif ((local_docker)) && [[ $mode != uninstall ]] && ! docker info >/dev/null 2>&1 && command -v systemctl >/dev/null; then
+    # Docker CLI 可能已预装但守护进程尚未启动。安装和更新都应自动拉起本机服务。
     systemctl start docker || { panel_error 'Docker 服务启动失败。'; return 1; }
+    local attempt
+    for ((attempt = 0; attempt < 15; attempt++)); do
+      docker info >/dev/null 2>&1 && break
+      sleep 1
+    done
+    docker info >/dev/null 2>&1 || { panel_error 'Docker 服务启动后仍未就绪。'; return 1; }
   fi
 }
 
@@ -114,7 +128,7 @@ panel_compose_supported() {
 }
 
 panel_prepare_dependencies() {
-  local mode="$1" work="$2" arch expected file url
+  local mode="$1" work="$2" arch expected file url source
   panel_install_packages "$mode" || return 1
   command -v python3 >/dev/null && ( [[ $mode != install ]] || command -v openssl >/dev/null ) ||
     { panel_error '无法运行所需的 Python 3 或 OpenSSL。'; return 1; }
@@ -131,12 +145,19 @@ panel_prepare_dependencies() {
   file="$work/docker-compose"
   url="https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-$arch"
   echo '⬇️ 正在下载并校验本次面板操作所需的 Docker Compose。'
-  curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 10 --max-time 180 \
-    -o "$file" "$url" && [[ $(panel_sha256 "$file") == "$expected" ]] && chmod 700 "$file" ||
-    { panel_error 'Compose 下载或 SHA-256 校验失败。'; return 1; }
-  PANEL_COMPOSE=("$file")
-  panel_compose_supported "${PANEL_COMPOSE[@]}" ||
-    { panel_error '下载的 Docker Compose 无法在此环境运行。'; return 1; }
+  local -a sources=("$url" "https://ghproxy.net/$url" "https://ghfast.top/$url")
+  for source in "${sources[@]}"; do
+    rm -f -- "$file" || return 1
+    if curl -fsSL --proto '=https' --proto-redir '=https' --retry 1 --connect-timeout 10 --max-time 180 \
+      -o "$file" "$source" && [[ $(panel_sha256 "$file") == "$expected" ]]; then
+      chmod 700 "$file"
+      PANEL_COMPOSE=("$file")
+      panel_compose_supported "${PANEL_COMPOSE[@]}" && return 0
+    fi
+  done
+  rm -f -- "$file"
+  panel_error 'Compose 下载或 SHA-256 校验失败。'
+  return 1
 }
 
 panel_init() {
@@ -199,7 +220,7 @@ sys.stdout.write(text)
 ' "$variant" <<'FLUX_COMPOSE_TEMPLATE'
 services:
   backend:
-    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r12}
+    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r13}
     # SQLite 统计任务只允许单实例；同一数据卷不得再挂载给其他后端。
     scale: 1
     container_name: springboot-backend
@@ -239,7 +260,7 @@ services:
       start_period: 60s
 
   frontend:
-    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r12}
+    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r13}
     container_name: vite-frontend
     restart: unless-stopped
     ports:
@@ -281,11 +302,11 @@ FLUX_COMPOSE_TEMPLATE
 }
 
 panel_download_compose() {
-  local file="$1" variant="$2" name="docker-compose-$2.yml" expected actual url mirror script_dir
+  local file="$1" variant="$2" name="docker-compose-$2.yml" expected actual url mirror script_dir compose_ref_path
   if [[ $variant == v4 ]]; then
-    expected=${FLUX_COMPOSE_SHA256_V4:-5822dd562382da7b065ec564fccf69675f151658b89ef697330e1d8cf9959685}
+    expected=${FLUX_COMPOSE_SHA256_V4:-817e35ce60459fc1c0b1e447096452b56f2f354f849b12e5202a92d88089b0e2}
   else
-    expected=${FLUX_COMPOSE_SHA256_V6:-341949ae7f2ca7b6f2a597f0204c71a5623a61d3f0683eba056df10f43d20e80}
+    expected=${FLUX_COMPOSE_SHA256_V6:-c10577f096ec2a047fd16c77598078c2ec44904d0054b2ada14eabe5f6622964}
   fi
   [[ $expected =~ ^[0-9a-f]{64}$ && $COMPOSE_REF =~ ^[A-Za-z0-9._/-]+$ ]] ||
     { panel_error 'Compose ref 或 SHA-256 无效。'; return 1; }
@@ -299,7 +320,14 @@ panel_download_compose() {
     return 0
   fi
   url="https://raw.githubusercontent.com/$COMPOSE_REPO/$COMPOSE_REF/$name"
-  for mirror in "$url" "https://ghfast.top/$url"; do
+  compose_ref_path=${COMPOSE_REF#refs/tags/}
+  compose_ref_path=${compose_ref_path#refs/heads/}
+  local -a sources=(
+    "$url"
+    "https://cdn.jsdelivr.net/gh/$COMPOSE_REPO@$compose_ref_path/$name"
+    "https://ghfast.top/$url"
+  )
+  for mirror in "${sources[@]}"; do
     rm -f -- "$file" || return 1
     if curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 10 --max-time 45 \
         -o "$file" -- "$mirror" 2>/dev/null && actual=$(panel_sha256 "$file") && [[ $actual == "$expected" ]]; then

@@ -178,8 +178,8 @@ public class ForwardFlowStatisticsServiceImpl
         long totalOutFlow = 0L;
         int portCount = 0;
         for (ForwardFlowRankItemDto item : items) {
-            totalInFlow += safe(item.getInFlow());
-            totalOutFlow += safe(item.getOutFlow());
+            totalInFlow = saturatingAdd(totalInFlow, safe(item.getInFlow()));
+            totalOutFlow = saturatingAdd(totalOutFlow, safe(item.getOutFlow()));
             // 每条转发至少对应一个入口端口
             portCount += item.getPorts() == null || item.getPorts().isEmpty() ? 1 : item.getPorts().size();
         }
@@ -189,7 +189,7 @@ public class ForwardFlowStatisticsServiceImpl
         ranking.setPortCount(portCount);
         ranking.setTotalInFlow(totalInFlow);
         ranking.setTotalOutFlow(totalOutFlow);
-        ranking.setTotalFlow(totalInFlow + totalOutFlow);
+        ranking.setTotalFlow(saturatingAdd(totalInFlow, totalOutFlow));
 
         Long lastCollect = getLastCollectTime();
         ranking.setLastCollectTime(lastCollect);
@@ -390,7 +390,7 @@ public class ForwardFlowStatisticsServiceImpl
         record.setInFlowDelta(delta.getInDelta());
         record.setOutFlowDelta(delta.getOutDelta());
         record.setFlow(delta.getTotalDelta());
-        record.setTotalFlow(safe(forward.getInFlow()) + safe(forward.getOutFlow()));
+        record.setTotalFlow(saturatingAdd(safe(forward.getInFlow()), safe(forward.getOutFlow())));
         record.setResetFlag(delta.isReset() ? 1 : 0);
         record.setCreatedTime(now);
         record.setTime(sampleTime);
@@ -456,6 +456,13 @@ public class ForwardFlowStatisticsServiceImpl
 
     private long safe(Long value) {
         return value == null ? 0L : Math.max(value, 0L);
+    }
+
+    private static long saturatingAdd(long left, long right) {
+        if (right > 0 && left > Long.MAX_VALUE - right) {
+            return Long.MAX_VALUE;
+        }
+        return left + right;
     }
 
     /**

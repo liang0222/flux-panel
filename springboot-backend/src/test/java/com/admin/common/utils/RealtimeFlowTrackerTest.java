@@ -148,4 +148,33 @@ class RealtimeFlowTrackerTest {
         assertEquals(180L, rates.get(0).getTotalRate());
     }
 
+    @Test
+    @DisplayName("极大入出站样本不会产生负速率")
+    void hugeSamplesRemainNonNegative() {
+        RealtimeFlowTracker.ForwardRate saturated =
+                new RealtimeFlowTracker.ForwardRate(9L, 10, "user1", Long.MAX_VALUE, Long.MAX_VALUE);
+        assertEquals(Long.MAX_VALUE, saturated.getTotalRate());
+
+        tracker.record(1L, 10, "user1", Long.MAX_VALUE, 0L, 1_000L);
+        tracker.record(1L, 10, "user1", 0L, Long.MAX_VALUE, 2_000L);
+
+        RealtimeFlowTracker.ForwardRate rate = tracker.currentRates(null, 2_000L).get(0);
+
+        assertTrue(rate.getInRate() > 0L);
+        assertTrue(rate.getOutRate() > 0L);
+        assertTrue(rate.getTotalRate() > 0L);
+        assertEquals(rate.getInRate() + rate.getOutRate(), rate.getTotalRate());
+    }
+
+    @Test
+    @DisplayName("单方向负流量会被钳制为零")
+    void negativeDirectionIsClamped() {
+        tracker.record(1L, 10, "user1", -100L, 50L, 1_000L);
+
+        RealtimeFlowTracker.ForwardRate rate = tracker.currentRates(null, 2_000L).get(0);
+
+        assertEquals(0L, rate.getInRate());
+        assertEquals(5L, rate.getOutRate());
+    }
+
 }

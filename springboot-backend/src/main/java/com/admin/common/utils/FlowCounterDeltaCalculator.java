@@ -92,6 +92,9 @@ public final class FlowCounterDeltaCalculator {
          * 新增总流量（入站 + 出站）
          */
         public long getTotalDelta() {
+            if (outDelta > 0 && inDelta > Long.MAX_VALUE - outDelta) {
+                return Long.MAX_VALUE;
+            }
             return inDelta + outDelta;
         }
     }

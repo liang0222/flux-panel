@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -46,7 +47,7 @@ public class CheckGostConfigAsync {
     @Async
     public void cleanNodeConfigs(String node_id, GostConfigDto gostConfig) {
         Node node = nodeService.getById(node_id);
-        if (node != null) {
+        if (node != null && gostConfig != null) {
             cleanOrphanedServices(gostConfig.getServices(), node);
             cleanOrphanedChains(gostConfig.getChains(), node);
             cleanOrphanedLimiters(gostConfig.getLimiters(), node);
@@ -58,8 +59,10 @@ public class CheckGostConfigAsync {
      */
     private void cleanOrphanedServices(List<ConfigItem> configItems, Node node) {
         for (JSONArray services : findOrphanServices(configItems)) {
-            GostUtil.DeleteService(node.getId(), services);
-            log.info("删除孤立的服务: {} (节点: {})", services, node.getId());
+            safeExecute(() -> {
+                GostUtil.DeleteService(node.getId(), services);
+                log.info("删除孤立的服务: {} (节点: {})", services, node.getId());
+            }, "清理服务 " + services);
         }
     }
 
@@ -84,7 +87,7 @@ public class CheckGostConfigAsync {
         Set<Long> forwardIds = new HashSet<>();
         Set<Long> tunnelIds = new HashSet<>();
         for (ConfigItem service : configItems) {
-            if (Objects.equals(service.getName(), "web_api")) continue;
+            if (service == null || Objects.equals(service.getName(), "web_api")) continue;
             List<String> parts = parseServiceName(service.getName());
             if (!hasParts(parts, 2)) continue;
             Long id = parseId(parts.getFirst());
@@ -105,12 +108,12 @@ public class CheckGostConfigAsync {
 
         List<JSONArray> orphans = new ArrayList<>();
         for (ConfigItem service : configItems) {
-            if (Objects.equals(service.getName(), "web_api")) {
+            if (service == null || Objects.equals(service.getName(), "web_api")) {
                 continue;
             }
             List<String> serviceIds = parseServiceName(service.getName());
 
-            if (Objects.equals(serviceIds.getLast(), "tls") && hasParts(serviceIds, 2)) {
+            if (hasParts(serviceIds, 2) && Objects.equals(serviceIds.getLast(), "tls")) {
                 String forward_id = serviceIds.getFirst();
                 Long tunnelId = parseId(forward_id);
                 if (tunnelId == null || !existingTunnels.contains(tunnelId)) {
@@ -120,7 +123,7 @@ public class CheckGostConfigAsync {
                 }
             }
 
-            if (Objects.equals(serviceIds.getLast(), "tcp") && hasParts(serviceIds, 4)) {
+            if (hasParts(serviceIds, 4) && Objects.equals(serviceIds.getLast(), "tcp")) {
                 String forward_id = serviceIds.getFirst();
                 Long forwardId = parseId(forward_id);
                 if (forwardId == null || !existingForwards.contains(forwardId)) {
@@ -161,8 +164,10 @@ public class CheckGostConfigAsync {
      */
     private void cleanOrphanedChains(List<ConfigItem> configItems, Node node) {
         for (String name : findOrphanChains(configItems)) {
-            GostUtil.DeleteChains(node.getId(), name);
-            log.info("删除孤立的链: {} (节点: {})", name, node.getId());
+            safeExecute(() -> {
+                GostUtil.DeleteChains(node.getId(), name);
+                log.info("删除孤立的链: {} (节点: {})", name, node.getId());
+            }, "清理链 " + name);
         }
     }
 
@@ -176,7 +181,8 @@ public class CheckGostConfigAsync {
 
         Set<Long> tunnelIds = new HashSet<>();
         for (ConfigItem chain : configItems) {
-            Long tunnelId = parseId(parseServiceName(chain.getName()).getLast());
+            List<String> parts = parseServiceName(chain == null ? null : chain.getName());
+            Long tunnelId = hasParts(parts, 1) ? parseId(parts.getLast()) : null;
             if (tunnelId != null) tunnelIds.add(tunnelId);
         }
         Set<Long> existingTunnels = loadExistingIds(tunnelIds,
@@ -187,7 +193,11 @@ public class CheckGostConfigAsync {
 
         List<String> orphans = new ArrayList<>();
         for (ConfigItem chain : configItems) {
-            Long tunnelId = parseId(parseServiceName(chain.getName()).getLast());
+            if (chain == null || chain.getName() == null || chain.getName().isBlank()) {
+                continue;
+            }
+            List<String> parts = parseServiceName(chain == null ? null : chain.getName());
+            Long tunnelId = hasParts(parts, 1) ? parseId(parts.getLast()) : null;
             if (tunnelId == null || !existingTunnels.contains(tunnelId)) {
                 orphans.add(chain.getName());
             }
@@ -199,20 +209,41 @@ public class CheckGostConfigAsync {
      * 清理孤立的限流器
      */
     private void cleanOrphanedLimiters(List<ConfigItem> configItems, Node node) {
-        if (configItems == null) return;
-        
-
-        for (ConfigItem limiter : configItems) {
+        for (Long limiterId : findOrphanLimiterIds(configItems)) {
             safeExecute(() -> {
-                Long limiterId = parseId(limiter.getName());
-                // 名字不是纯数字时无法判断归属，跳过而不是拿非法 id 去查库
-                if (limiterId == null) return;
-                SpeedLimit speedLimit = speedLimitService.getById(limiterId);
-                if (speedLimit == null) {
-                    GostUtil.DeleteLimiters(node.getId(), limiterId);
-                    log.info("删除孤立的限流器: {} (节点: {})", limiter.getName(), node.getId());
-                }
-            }, "清理限流器 " + limiter.getName());
+                GostUtil.DeleteLimiters(node.getId(), limiterId);
+                log.info("删除孤立的限流器: {} (节点: {})", limiterId, node.getId());
+            }, "清理限流器 " + limiterId);
+        }
+    }
+
+    /** 批量查找已不存在的限流器，查询失败时整轮跳过删除。 */
+    List<Long> findOrphanLimiterIds(List<ConfigItem> configItems) {
+        if (configItems == null || configItems.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<Long> ids = new LinkedHashSet<>();
+        for (ConfigItem limiter : configItems) {
+            if (limiter == null) {
+                continue;
+            }
+            Long id = parseId(limiter.getName());
+            if (id != null && id > 0) {
+                ids.add(id);
+            }
+        }
+        if (ids.isEmpty()) {
+            return Collections.emptyList();
+        }
+        try {
+            Set<Long> existing = speedLimitService.listByIds(ids).stream()
+                    .map(SpeedLimit::getId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+            return ids.stream().filter(id -> !existing.contains(id)).collect(Collectors.toList());
+        } catch (Exception e) {
+            log.warn("批量查询限流器是否存在失败，本轮跳过清理以避免误删", e);
+            return Collections.emptyList();
         }
     }
 
@@ -233,7 +264,10 @@ public class CheckGostConfigAsync {
      * 解析服务名称
      */
     private List<String> parseServiceName(String serviceName) {
-        String[] split = serviceName.split("_");
+        if (serviceName == null || serviceName.isEmpty()) {
+            return Collections.emptyList();
+        }
+        String[] split = serviceName.split("_", -1);
         return new ArrayList<>(Arrays.asList(split));
     }
 
