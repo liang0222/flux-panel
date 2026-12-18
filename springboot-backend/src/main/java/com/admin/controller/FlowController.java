@@ -584,7 +584,9 @@ public class FlowController extends BaseController {
             User user = userSnapshots.get(event.userId);
             if (user != null && (compareToQuota(user.getInFlow(), user.getOutFlow(), remaining, user.getFlow()) > 0
                     || needsPause(user.getExpTime(), user.getStatus(), now))) {
-                batch.pauses.add(() -> pauseAllUserServices(event.userId, event.name));
+                if (batch.pausedUsers.add(event.userId)) {
+                    batch.pauses.add(() -> pauseAllUserServices(event.userId, event.name));
+                }
             }
 
             long tunnelBytesRemaining = tunnelRemaining.compute(event.userTunnelId,
@@ -596,7 +598,9 @@ public class FlowController extends BaseController {
             if (userTunnel != null && (compareToQuota(userTunnel.getInFlow(), userTunnel.getOutFlow(),
                     tunnelBytesRemaining, userTunnel.getFlow()) >= 0
                     || needsPause(userTunnel.getExpTime(), userTunnel.getStatus(), now))) {
-                batch.pauses.add(() -> pauseSpecificForward(userTunnel.getTunnelId(), event.name, event.userId));
+                if (batch.pausedTunnels.add(event.userTunnelId)) {
+                    batch.pauses.add(() -> pauseSpecificForward(userTunnel.getTunnelId(), event.name, event.userId));
+                }
             }
         }
     }
@@ -623,7 +627,7 @@ public class FlowController extends BaseController {
 
     private Map<String, Long> totalsById(Map<String, long[]> deltas) {
         Map<String, Long> totals = new HashMap<>();
-        deltas.forEach((key, sums) -> totals.put(key, sums[0] + sums[1]));
+        deltas.forEach((key, sums) -> totals.put(key, Math.addExact(sums[0], sums[1])));
         return totals;
     }
 
@@ -641,6 +645,8 @@ public class FlowController extends BaseController {
         final Map<String, long[]> forwardDeltas = new LinkedHashMap<>();
         final Map<String, long[]> userDeltas = new LinkedHashMap<>();
         final Map<String, long[]> tunnelDeltas = new LinkedHashMap<>();
+        final Set<String> pausedUsers = new HashSet<>();
+        final Set<String> pausedTunnels = new HashSet<>();
         final List<FlowEvent> events = new ArrayList<>();
         final List<Runnable> pauses = new ArrayList<>();
     }
@@ -713,11 +719,17 @@ public class FlowController extends BaseController {
                 || !SERVICE_ID_PATTERN.matcher(ids[1]).matches() || !SERVICE_ID_PATTERN.matcher(ids[2]).matches()) {
             return null;
         }
-        if (Long.parseLong(ids[0]) == 0 || Integer.parseInt(ids[1]) == 0) {
-            throw new IllegalArgumentException("expected positive forward and user IDs");
+        try {
+            if (Long.parseLong(ids[0]) == 0 || Integer.parseInt(ids[1]) == 0) {
+                throw new IllegalArgumentException("expected positive forward and user IDs");
+            }
+            // Validate the user-tunnel ID here so an oversized numeric token is
+            // treated as a stale service row instead of aborting the whole batch.
+            Integer.parseInt(ids[2]);
+        } catch (NumberFormatException e) {
+            return null;
         }
         // 管理员自建转发使用 0 作为用户隧道标识。
-        Integer.parseInt(ids[2]);
         return ids;
     }
 }

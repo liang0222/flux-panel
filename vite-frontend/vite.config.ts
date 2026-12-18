@@ -43,7 +43,7 @@ export default defineConfig(({ mode }) => {
       sourcemap: false,
       minify: 'esbuild',
       rollupOptions: {
-        treeshake: false,
+        treeshake: true,
         ...(mobile ? { output: { format: 'iife' as const, inlineDynamicImports: true } } : {}),
       },
     },

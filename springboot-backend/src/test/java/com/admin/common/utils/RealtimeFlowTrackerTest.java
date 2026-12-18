@@ -76,6 +76,19 @@ class RealtimeFlowTrackerTest {
     }
 
     @Test
+    @DisplayName("转发更换用户后不会泄露旧用户窗口")
+    void clearsSamplesWhenForwardOwnershipChanges() {
+        tracker.record(1L, 10, "old-user", 1000L, 0L, 1_000L);
+        tracker.record(1L, 20, "new-user", 500L, 0L, 2_000L);
+
+        assertTrue(tracker.currentRates(10, 3_000L).isEmpty());
+        List<RealtimeFlowTracker.ForwardRate> rates = tracker.currentRates(20, 3_000L);
+        assertEquals(1, rates.size());
+        assertEquals(50L, rates.get(0).getInRate());
+        assertEquals("new-user", rates.get(0).getUserName());
+    }
+
+    @Test
     @DisplayName("多个转发按速率降序排列")
     void sortByRateDescending() {
         tracker.record(1L, 10, "user1", 1000L, 0L, 1_000L);

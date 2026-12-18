@@ -315,6 +315,30 @@ class FlowControllerBatchTest {
     }
 
     @Test
+    @DisplayName("同一批次的重复超限事件只暂停一次")
+    void deduplicatesRepeatedUserPause() {
+        when(forwardService.getById(anyString())).thenReturn(forward(1L, 9, "alice"));
+        when(tunnelService.getById(9)).thenReturn(tunnel(1, "1"));
+        when(userService.getById(anyString())).thenReturn(user(0, 0, 1));
+        when(userTunnelService.getById(anyString())).thenReturn(userTunnel(5, 100, 0, 0));
+
+        controller.uploadFlowData(bodyWithFlowEach(1, 0, "1_2_5", "2_2_5"), SECRET);
+
+        assertEquals(1, controller.userPauses.size());
+        assertEquals("2|2_2_5", controller.userPauses.get(0));
+    }
+
+    @Test
+    @DisplayName("超大数字服务 ID 只跳过该行，不丢弃整批上报")
+    void ignoresOutOfRangeServiceId() {
+        var result = controller.uploadFlowData(body("999999999999999999999999_2_5"), SECRET);
+
+        assertEquals(200, result.getStatusCode().value());
+        assertEquals("ok", result.getBody());
+        verify(forwardService, never()).getById(anyString());
+    }
+
+    @Test
     @DisplayName("管理员转发（userTunnelId=0）不做限额检查")
     void skipsLimitCheckForAdminForward() {
         Forward forward = forward(1L, 9, "admin");

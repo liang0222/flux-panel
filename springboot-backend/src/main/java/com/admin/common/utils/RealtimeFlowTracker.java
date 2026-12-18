@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -60,12 +61,26 @@ public class RealtimeFlowTracker {
         if (inBytes <= 0 && outBytes <= 0) {
             return;
         }
-        Bucket bucket = buckets.computeIfAbsent(forwardId, key -> new Bucket());
-        synchronized (bucket) {
-            bucket.userId = userId;
-            bucket.userName = userName;
-            bucket.samples.addLast(new Sample(timestamp, inBytes, outBytes));
-            trim(bucket, timestamp - RETENTION_MS);
+        for (;;) {
+            Bucket bucket = buckets.computeIfAbsent(forwardId, key -> new Bucket());
+            synchronized (bucket) {
+                // cleanup() can remove a stale bucket while a reporter still holds its
+                // reference. Retry against the map so the sample is never written to
+                // an orphaned bucket.
+                if (buckets.get(forwardId) != bucket) {
+                    continue;
+                }
+                // A forward ID can be reassigned after deletion. Do not expose the
+                // previous owner's samples to the new owner during the retention window.
+                if (!Objects.equals(bucket.userId, userId)) {
+                    bucket.samples.clear();
+                }
+                bucket.userId = userId;
+                bucket.userName = userName;
+                bucket.samples.addLast(new Sample(timestamp, inBytes, outBytes));
+                trim(bucket, timestamp - RETENTION_MS);
+                return;
+            }
         }
     }
 
@@ -96,8 +111,8 @@ public class RealtimeFlowTracker {
                 bucketUserName = bucket.userName;
                 for (Sample sample : bucket.samples) {
                     if (sample.timestamp >= windowStart) {
-                        inBytes += sample.inBytes;
-                        outBytes += sample.outBytes;
+                        inBytes = saturatingAdd(inBytes, sample.inBytes);
+                        outBytes = saturatingAdd(outBytes, sample.outBytes);
                     }
                 }
             }
@@ -147,12 +162,14 @@ public class RealtimeFlowTracker {
      */
     void cleanup(long now) {
         long cutoff = now - RETENTION_MS;
-        buckets.entrySet().removeIf(entry -> {
+        for (Map.Entry<Long, Bucket> entry : buckets.entrySet()) {
             Bucket bucket = entry.getValue();
             synchronized (bucket) {
-                return bucket.samples.isEmpty() || bucket.samples.peekLast().timestamp < cutoff;
+                if (bucket.samples.isEmpty() || bucket.samples.peekLast().timestamp < cutoff) {
+                    buckets.remove(entry.getKey(), bucket);
+                }
             }
-        });
+        }
     }
 
     private void trim(Bucket bucket, long cutoff) {
@@ -163,6 +180,13 @@ public class RealtimeFlowTracker {
 
     private long bytesToRate(long bytes) {
         return Math.round(bytes * 1000.0 / WINDOW_MS);
+    }
+
+    private static long saturatingAdd(long left, long right) {
+        if (right > 0 && left > Long.MAX_VALUE - right) {
+            return Long.MAX_VALUE;
+        }
+        return left + right;
     }
 
     /**
