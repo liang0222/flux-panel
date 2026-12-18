@@ -337,7 +337,7 @@ nano docker-compose.yml
 ```yaml
 services:
   backend:
-    image: docker.io/ahmadplayz721/flux-panel-backend:2.0.7-beta
+    image: docker.io/ahmadplayz721/flux-panel-backend:2.0.7-beta-r14
     container_name: springboot-backend
     restart: unless-stopped
     environment:
@@ -361,7 +361,7 @@ services:
       start_period: 60s
 
   frontend:
-    image: docker.io/ahmadplayz721/flux-panel-frontend:2.0.7-beta
+    image: docker.io/ahmadplayz721/flux-panel-frontend:2.0.7-beta-r14
     container_name: vite-frontend
     restart: unless-stopped
     ports:
@@ -379,7 +379,6 @@ volumes:
 
 networks:
   gost-network:
-    name: gost-network
     driver: bridge
 ```
 

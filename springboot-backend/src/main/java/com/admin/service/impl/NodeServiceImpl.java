@@ -130,8 +130,8 @@ public class NodeServiceImpl extends ServiceImpl<NodeMapper, Node> implements No
                 + "elif command -v apt-get >/dev/null 2>&1; then apt-get update && "
                 + "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates; "
                 + "else echo '请先安装 curl 和 CA 证书' >&2; exit 1; fi; } && (").append(curl)
-                .append("https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r13/install.sh || ")
-                .append(curl).append("https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r13/install.sh) && ");
+                .append("https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r14/install.sh || ")
+                .append(curl).append("https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r14/install.sh) && ");
         String address = viteConfig.getValue().strip();
         String processedServerAddr = address.contains("://") ? address : GostUtil.processServerAddress(address);
         command.append("sh ./install.sh")

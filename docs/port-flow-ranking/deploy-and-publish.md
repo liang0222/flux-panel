@@ -238,8 +238,8 @@ git fetch upstream && git checkout main && git merge upstream/main
 
 | 位置 | 当前行为 |
 | --- | --- |
-| [面板安装器](../../panel_install.sh) 与 [IPv4 模板](../../docker-compose-v4.yml)、[双栈模板](../../docker-compose-v6.yml) | 默认选用 `ahmadplayz721/flux-panel-*:2.0.7-beta-r13`，也支持显式指定前后端镜像 |
-| [Agent 安装器](../../install.sh) | 选用 `2.0.7-beta-r13` 对应架构的发布资产并核对固定 SHA-256 |
-| [节点安装命令](../../springboot-backend/src/main/java/com/admin/service/impl/NodeServiceImpl.java#L124) | 面板生成指向 `2.0.7-beta-r13` 的安装命令，与 README 一致 |
+| [面板安装器](../../panel_install.sh) 与 [IPv4 模板](../../docker-compose-v4.yml)、[双栈模板](../../docker-compose-v6.yml) | 默认选用 `ahmadplayz721/flux-panel-*:2.0.7-beta-r14`，也支持显式指定前后端镜像 |
+| [Agent 安装器](../../install.sh) | 选用 `2.0.7-beta-r14` 对应架构的发布资产并核对固定 SHA-256 |
+| [节点安装命令](../../springboot-backend/src/main/java/com/admin/service/impl/NodeServiceImpl.java#L124) | 面板生成指向 `2.0.7-beta-r14` 的安装命令，与 README 一致 |
 
 只升级面板时，旧 Agent 仍可兼容上报。批次去重、退出补发及 Agent 生命周期修复需要更新节点二进制。先升级并验证面板，再分批升级节点。
