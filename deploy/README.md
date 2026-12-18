@@ -6,6 +6,8 @@
 
 脚本以 `0600` 权限保存新生成的 JWT 密钥。面板前后端默认监听 IPv4 回环；新装时使用 `FLUX_PANEL_PUBLIC=1 bash panel_install.sh` 可直接开放前端 IPv4 访问，后端仍监听回环。确认 Docker 网络支持 IPv6 后可用 `FLUX_PANEL_VARIANT=v6` 新装双栈版本。双栈模板默认监听 `127.0.0.1` 与 `::1`。
 
+新装遇到旧 Compose 项目、同名容器或固定命名卷时，脚本会列出冲突并询问是否清理。确认输入 `y` 后才会删除列出的容器和命名卷，其他输入会保留资源并退出。清理前会检查命名卷是否被未列出的容器使用。
+
 直接使用 Compose 时，用 `deploy/.env.example` 创建自己的 `.env`（权限 `0600`），用 `openssl rand -hex 32` 在可信终端生成 JWT 密钥后填入。启动前用 `docker compose config --quiet` 校验。完整 `docker compose config` 输出含密钥，应留在本机，避免复制至工单或日志。本地构建用 `deploy/rebuild.sh`，仓库镜像部署使用 `deploy/docker-compose.registry.yml`；仓库模板支持为前后端指定经核验的镜像 digest。
 
 远程访问优先通过带 TLS 的反向代理。远程节点需直连时，将后端绑定到节点可达的可信接口，并限制防火墙来源。检查 `BACKEND_BIND_IP`、`FRONTEND_BIND_IP` 及对应端口。双栈模板使用 `BACKEND_BIND_IPV6` 和 `FRONTEND_BIND_IPV6`，值里无方括号。`PANEL_ALLOWED_ORIGINS` 仅在需要允许额外跨域客户端时配置，使用完整 Origin，逗号分隔。浏览器同源访问无需配置。只有客户端实测发送 `null` 时才显式放行相应 Origin。

@@ -14,7 +14,7 @@ fi
 # 在面板自己的 Compose 目录运行，使用 Compose v2/v5、Python 3 和 OpenSSL。
 # 优先使用邻接模板；内置同版本模板允许单文件分发。所有来源均校验固定摘要。
 COMPOSE_REPO=liang0222/flux-panel
-COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r11}
+COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r12}
 PANEL_HEALTH_TIMEOUT=${FLUX_PANEL_HEALTH_TIMEOUT:-270}
 
 panel_error() { echo "❌ $*" >&2; return 1; }
@@ -199,7 +199,7 @@ sys.stdout.write(text)
 ' "$variant" <<'FLUX_COMPOSE_TEMPLATE'
 services:
   backend:
-    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r11}
+    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r12}
     # SQLite 统计任务只允许单实例；同一数据卷不得再挂载给其他后端。
     scale: 1
     container_name: springboot-backend
@@ -239,7 +239,7 @@ services:
       start_period: 60s
 
   frontend:
-    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r11}
+    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r12}
     container_name: vite-frontend
     restart: unless-stopped
     ports:
@@ -283,9 +283,9 @@ FLUX_COMPOSE_TEMPLATE
 panel_download_compose() {
   local file="$1" variant="$2" name="docker-compose-$2.yml" expected actual url mirror script_dir
   if [[ $variant == v4 ]]; then
-    expected=${FLUX_COMPOSE_SHA256_V4:-53021f219ceb6bc4940508130bbe5c4ea2291f7d533ff06528d8bacd4682c122}
+    expected=${FLUX_COMPOSE_SHA256_V4:-5822dd562382da7b065ec564fccf69675f151658b89ef697330e1d8cf9959685}
   else
-    expected=${FLUX_COMPOSE_SHA256_V6:-479fa49b521256b1e7ca394cf9a83c4fe4cb22d0a70ba728ea733960daeaaa67}
+    expected=${FLUX_COMPOSE_SHA256_V6:-341949ae7f2ca7b6f2a597f0204c71a5623a61d3f0683eba056df10f43d20e80}
   fi
   [[ $expected =~ ^[0-9a-f]{64}$ && $COMPOSE_REF =~ ^[A-Za-z0-9._/-]+$ ]] ||
     { panel_error 'Compose ref 或 SHA-256 无效。'; return 1; }
@@ -561,14 +561,43 @@ PY
 }
 
 panel_new_owner() {
-  local conflicts
+  local project_conflicts name_conflicts volumes all_ids volume users user confirm
   # Docker 返回错误时立即停工，不把 daemon 不可达解释为“没有对象”。
-  conflicts=$(docker ps -aq --filter "label=com.docker.compose.project=$PANEL_PROJECT") || return 1
-  [[ -z $conflicts ]] || { panel_error '所选 Compose 项目已经有容器。'; return 1; }
-  conflicts=$(docker ps -aq --filter 'name=^/springboot-backend$' --filter 'name=^/vite-frontend$') || return 1
-  [[ -z $conflicts ]] || { panel_error '检测到同名面板容器，请在其部署目录使用更新。'; return 1; }
-  conflicts=$(docker volume ls -q --filter 'name=^sqlite_data$' --filter 'name=^backend_logs$') || return 1
-  [[ -z $conflicts ]] || panel_error '检测到历史命名卷。请先确认归属并用原 Compose 恢复，不自动接管历史数据。'
+  project_conflicts=$(docker ps -aq --filter "label=com.docker.compose.project=$PANEL_PROJECT") || return 1
+  name_conflicts=$(docker ps -aq --filter 'name=^/springboot-backend$' --filter 'name=^/vite-frontend$') || return 1
+  volumes=$(docker volume ls -q --filter 'name=^sqlite_data$' --filter 'name=^backend_logs$') || return 1
+  [[ -z ${project_conflicts}${name_conflicts}${volumes} ]] && return 0
+
+  echo '⚠️ 新安装检测到可能属于旧部署的 Docker 资源：' >&2
+  [[ -n $project_conflicts ]] && printf '  Compose 项目 %s 的容器 ID：%s\n' "$PANEL_PROJECT" "$project_conflicts" >&2
+  [[ -n $name_conflicts ]] && printf '  同名面板容器 ID：%s\n' "$name_conflicts" >&2
+  [[ -n $volumes ]] && printf '  历史命名卷：%s\n' "$volumes" >&2
+  echo '选择“是”会停止并删除上面列出的容器，并删除这些命名卷。容器和卷中的数据不可恢复。' >&2
+  read -r -p '确认清理列出的旧资源并继续安装？(y/N): ' confirm || return 1
+  [[ $confirm == [yY] ]] || { panel_error '已保留旧资源，安装停止。'; return 1; }
+
+  all_ids=$(printf '%s\n%s\n' "$project_conflicts" "$name_conflicts" | awk 'NF && !seen[$0]++')
+  for volume in $volumes; do
+    users=$(docker ps -aq --filter "volume=$volume") || return 1
+    for user in $users; do
+      case $'\n'$all_ids$'\n' in
+        *$'\n'$user$'\n'*) ;;
+        *) panel_error "命名卷 $volume 仍被未列出的容器 $user 使用，未执行清理。"; return 1 ;;
+      esac
+    done
+  done
+  if [[ -n $all_ids ]]; then
+    docker rm -f $all_ids || { panel_error '旧容器清理失败，未继续安装。'; return 1; }
+  fi
+  for volume in $volumes; do
+    docker volume rm "$volume" || { panel_error "命名卷 $volume 清理失败，未继续安装。"; return 1; }
+  done
+
+  project_conflicts=$(docker ps -aq --filter "label=com.docker.compose.project=$PANEL_PROJECT") || return 1
+  name_conflicts=$(docker ps -aq --filter 'name=^/springboot-backend$' --filter 'name=^/vite-frontend$') || return 1
+  volumes=$(docker volume ls -q --filter 'name=^sqlite_data$' --filter 'name=^backend_logs$') || return 1
+  [[ -z ${project_conflicts}${name_conflicts}${volumes} ]] ||
+    { panel_error '清理后仍检测到冲突资源，未继续安装。'; return 1; }
 }
 
 panel_remove_containers() {

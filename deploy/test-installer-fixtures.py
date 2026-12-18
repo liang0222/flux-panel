@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -208,22 +209,42 @@ elif args[0] == 'ps':
     assert args[1] == '-aq'
     if state.get('docker_failure'):
         sys.exit(17)
-    if any('volume=sqlite_data' == x for x in args):
+    volume_filters = [x.split('=', 1)[1] for x in args if x.startswith('volume=')]
+    if volume_filters:
+        volume = volume_filters[0]
         rows = [c for c in containers if c['Name'] == '/springboot-backend']
-        if state.get('shared_sqlite'):
+        if state.get('shared_sqlite') and volume == 'sqlite_data':
             print('f' * 12)
+        for user in state.get('volume_users', {}).get(volume, []):
+            print(user)
     else:
-        rows = [c for c in containers if all(x.split('=', 2)[2] == c['Config']['Labels'].get(x.split('=', 2)[1])
-                for x in args if x.startswith('label='))]
+        def matches(container, item):
+            if item.startswith('label='):
+                _, key, value = item.split('=', 2)
+                return value == container['Config']['Labels'].get(key)
+            if item.startswith('name='):
+                return re.fullmatch(item.split('=', 1)[1], container['Name']) is not None
+            return True
+        rows = [c for c in containers if all(matches(c, x) for x in args[2:]
+                                             if x.startswith(('label=', 'name=')))]
+    removed = set((base / 'removed').read_text().splitlines()) if (base / 'removed').exists() else set()
     for c in rows:
-        print(c['Id'][:12])
+        if not any(c['Id'].startswith(item) for item in removed):
+            print(c['Id'][:12])
 elif args[:2] == ['volume', 'ls']:
-    if state.get('old_volume'):
+    if state.get('old_volume') and not (base / 'removed-volumes').exists():
         print('sqlite_data')
+    if state.get('old_backend_logs') and not (base / 'removed-volumes').exists():
+        print('backend_logs')
 elif args[:2] in (['image', 'tag'], ['image', 'rm']):
     record('image:' + args[1])
+elif args[0] == 'volume' and args[1] == 'rm':
+    record('docker:volume-rm')
+    (base / 'removed-volumes').touch()
 elif args[0] in ('stop', 'rm'):
-    assert args[-2:] == [x['Id'] for x in containers]
+    ids = [x for x in args[1:] if x != '--' and not x.startswith('-')]
+    if args[0] == 'rm':
+        (base / 'removed').write_text('\n'.join(ids) + '\n')
     record('docker:' + args[0])
 else:
     sys.exit(42)
@@ -407,6 +428,18 @@ class Installers(unittest.TestCase):
         self.set_state(containers=containers, **state)
         return template, dotenv
 
+    def legacy_new_owner_conflicts(self):
+        container = {
+            'Id': 'a' * 64, 'Name': '/gost-mysql', 'Image': 'mysql:5.7',
+            'State': {'Running': True}, 'Config': {'Labels': {
+                'com.docker.compose.project': 'flux-panel',
+                'com.docker.compose.service': 'mysql',
+                'com.docker.compose.oneoff': 'False',
+            }}, 'HostConfig': {'PortBindings': {}}, 'Mounts': [],
+        }
+        self.set_state(containers=[container], old_backend_logs=True,
+                       volume_users={'backend_logs': ['a' * 12]})
+
     def legacy_agent(self, **state):
         for name in ('agent', 'unit'):
             (self.base / name).mkdir()
@@ -553,6 +586,23 @@ class Installers(unittest.TestCase):
         self.legacy_panel(shared_sqlite=True)
         self.panel('2\n', ok=False)
         self.assertEqual(self.events(), [])
+
+    def test_panel_new_install_preserves_conflicts_without_confirmation(self):
+        self.legacy_new_owner_conflicts()
+        result = self.panel('1\n\n\nn\n', ok=False)
+        self.assertIn('已保留旧资源', result.stderr)
+        self.assertNotIn('docker:rm', self.events())
+        self.assertNotIn('docker:volume-rm', self.events())
+        self.assertFalse((self.base / 'docker-compose.yml').exists())
+
+    def test_panel_new_install_can_clean_conflicts_and_continue(self):
+        self.legacy_new_owner_conflicts()
+        self.panel('1\n\n\ny\n')
+        self.assertIn('docker:rm', self.events())
+        self.assertIn('docker:volume-rm', self.events())
+        self.assertIn('compose:pull', self.events())
+        self.assertIn('compose:up', self.events())
+        self.assertTrue((self.base / 'docker-compose.yml').exists())
 
     def test_agent_install_and_escape(self):
         secret = 'fixture-agent-secret-123' + r'\"'
