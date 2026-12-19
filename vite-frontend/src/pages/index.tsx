@@ -12,7 +12,6 @@ import { title } from "@/components/primitives";
 import DefaultLayout from "@/layouts/default";
 import { login, LoginData, checkCaptcha } from "@/api";
 import "@/utils/tac.css";
-import "@/utils/tac.min.js";
 import bgImage from "@/images/bg.jpg";
 
 
@@ -98,11 +97,20 @@ export default function IndexPage() {
 
   // 初始化验证码
   const initCaptcha = async () => {
-    if (!window.TAC || !captchaContainerRef.current) {
+    if (!captchaContainerRef.current) {
       return;
     }
 
     try {
+      // 验证码只在服务端要求时加载，普通登录不需要下载 SDK。
+      await import("@/utils/tac.min.js");
+      if (!captchaContainerRef.current) {
+        return;
+      }
+      if (!window.TAC) {
+        throw new Error("验证码组件加载失败");
+      }
+
       // 清理之前的验证码实例
       if (tacInstanceRef.current) {
         tacInstanceRef.current.destroyWindow();

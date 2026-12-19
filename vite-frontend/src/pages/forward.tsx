@@ -797,7 +797,7 @@ export default function ForwardPage() {
     try {
       await navigator.clipboard.writeText(text);
       toast.success(`已复制${label}`);
-    } catch (error) {
+    } catch {
       toast.error('复制失败');
     }
   };
@@ -809,7 +809,7 @@ export default function ForwardPage() {
         item.id === addressItem.id ? { ...item, copying: true } : item
       ));
       await copyToClipboard(addressItem.address, '地址');
-    } catch (error) {
+    } catch {
       toast.error('复制失败');
     } finally {
       setAddressList(prev => prev.map(item => 
@@ -987,7 +987,7 @@ export default function ForwardPage() {
               message: response.msg || '创建失败'
             }, ...prev]);
           }
-        } catch (error) {
+        } catch {
           setImportResults(prev => [{
             line,
             success: false,

@@ -1,12 +1,13 @@
 import { Card, CardBody, CardHeader } from "@heroui/card";
 import { Button } from "@heroui/button";
 import { Modal, ModalContent, ModalHeader, ModalBody } from "@heroui/modal";
-import { useState, useEffect } from "react";
+import { lazy, Suspense, useMemo, useRef, useState, useEffect } from "react";
 import toast from 'react-hot-toast';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
 
 import { getUserPackageInfo, getCurrentFlowRate } from "@/api";
+
+const FlowTrendChart = lazy(() => import("@/components/flow-trend-chart"));
 
 interface UserInfo {
   flow: number;
@@ -96,6 +97,33 @@ export default function DashboardPage() {
   const [addressModalOpen, setAddressModalOpen] = useState(false);
   const [addressModalTitle, setAddressModalTitle] = useState('');
   const [addressList, setAddressList] = useState<AddressItem[]>([]);
+  const chartContainerRef = useRef<HTMLDivElement>(null);
+  const [shouldLoadFlowChart, setShouldLoadFlowChart] = useState(false);
+
+  useEffect(() => {
+    const chartContainer = chartContainerRef.current;
+    if (!chartContainer) {
+      return;
+    }
+
+    if (typeof IntersectionObserver === "undefined") {
+      setShouldLoadFlowChart(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          setShouldLoadFlowChart(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" }
+    );
+    observer.observe(chartContainer);
+
+    return () => observer.disconnect();
+  }, []);
 
   // 检查有效期通知
   const checkExpirationNotifications = (userInfo: UserInfo, tunnels: UserTunnel[]) => {
@@ -114,7 +142,7 @@ export default function DashboardPage() {
       const expDate = new Date(userInfo.expTime);
       const now = new Date();
       
-      if (!isNaN(expDate.getTime()) && expDate > now) {
+      if (!isNaN(expDate.getTime())) {
         const diffTime = expDate.getTime() - now.getTime();
         const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
         
@@ -150,7 +178,7 @@ export default function DashboardPage() {
         const expDate = new Date(tunnel.expTime);
         const now = new Date();
         
-        if (!isNaN(expDate.getTime()) && expDate > now) {
+        if (!isNaN(expDate.getTime())) {
           const diffTime = expDate.getTime() - now.getTime();
           const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
           
@@ -218,7 +246,7 @@ export default function DashboardPage() {
         if (!cancelled && res.code === 0 && res.data) {
           setFlowRate(res.data as FlowRateInfo);
         }
-      } catch (error) {
+      } catch {
         // 实时指标失败不打断页面，保留上一次数值
       } finally {
         inFlight = false;
@@ -239,14 +267,23 @@ export default function DashboardPage() {
     try {
       const res = await getUserPackageInfo();
       if (res.code === 0) {
-        const data = res.data;
-        setUserInfo(data.userInfo || {});
-        setUserTunnels(data.tunnelPermissions || []);
-        setForwardList(data.forwards || []);
-        setStatisticsFlows(data.statisticsFlows || []);
+        const data = res.data || {};
+        const accountInfo = data.userInfo || ({} as UserInfo);
+        const tunnelPermissions = Array.isArray(data.tunnelPermissions)
+          ? data.tunnelPermissions
+          : [];
+        const forwards = Array.isArray(data.forwards) ? data.forwards : [];
+        const flowStatistics = Array.isArray(data.statisticsFlows)
+          ? data.statisticsFlows
+          : [];
+
+        setUserInfo(accountInfo);
+        setUserTunnels(tunnelPermissions);
+        setForwardList(forwards);
+        setStatisticsFlows(flowStatistics);
         
         // 检查有效期并显示通知
-        checkExpirationNotifications(data.userInfo, data.tunnelPermissions || []);
+        checkExpirationNotifications(accountInfo, tunnelPermissions);
       } else {
         toast.error(res.msg || '获取套餐信息失败');
       }
@@ -478,18 +515,21 @@ export default function DashboardPage() {
   };
 
   const groupedForwards = () => {
-    const groups: { [key: string]: { tunnelName: string; forwards: Forward[] } } = {};
+    const groups = new Map<number, { tunnelId: number; tunnelName: string; forwards: Forward[] }>();
     forwardList.forEach(forward => {
       const tunnelName = forward.tunnelName || '未知隧道';
-      if (!groups[tunnelName]) {
-        groups[tunnelName] = {
-          tunnelName,
-          forwards: []
-        };
+      const group = groups.get(forward.tunnelId);
+      if (group) {
+        group.forwards.push(forward);
+        return;
       }
-      groups[tunnelName].forwards.push(forward);
+      groups.set(forward.tunnelId, {
+          tunnelId: forward.tunnelId,
+          tunnelName,
+          forwards: [forward]
+      });
     });
-    return Object.values(groups);
+    return [...groups.values()];
   };
 
   const formatInAddress = (ipString: string, port: number): string => {
@@ -667,6 +707,10 @@ export default function DashboardPage() {
     // 后端已按计费类型处理流量，前端直接使用入站+出站总和
     return inFlow + outFlow;
   };
+
+  const chartHour = Math.floor(Date.now() / 3600000);
+  const flowChartData = useMemo(processFlowChartData, [statisticsFlows, chartHour]);
+  const forwardGroups = useMemo(groupedForwards, [forwardList]);
 
       if (loading) {
       return (
@@ -907,53 +951,12 @@ export default function DashboardPage() {
                <div className="space-y-4">
 
                                     {/* 流量趋势图 */}
-                   <div className="h-64 lg:h-80 w-full">
-                     <ResponsiveContainer width="100%" height="100%">
-                       <LineChart data={processFlowChartData()}>
-                         <CartesianGrid strokeDasharray="3 3" className="opacity-30" />
-                         <XAxis 
-                           dataKey="time" 
-                           tick={{ fontSize: 12 }}
-                           tickLine={false}
-                           axisLine={{ stroke: '#e5e7eb', strokeWidth: 1 }}
-                         />
-                         <YAxis 
-                           tick={{ fontSize: 12 }}
-                           tickLine={false}
-                           axisLine={{ stroke: '#e5e7eb', strokeWidth: 1 }}
-                           tickFormatter={(value) => {
-                             if (value === 0) return '0';
-                             if (value < 1024) return `${value}B`;
-                             if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)}K`;
-                             if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)}M`;
-                             return `${(value / (1024 * 1024 * 1024)).toFixed(1)}G`;
-                           }}
-                         />
-                         <Tooltip 
-                           content={({ active, payload, label }) => {
-                             if (active && payload && payload.length) {
-                               return (
-                                 <div className="bg-white dark:bg-default-100 border border-default-200 rounded-lg shadow-lg p-3">
-                                   <p className="font-medium text-foreground">{`时间: ${label}`}</p>
-                                   <p className="text-primary">
-                                     {`流量: ${formatFlow(payload[0]?.value as number || 0)}`}
-                                   </p>
-                                 </div>
-                               );
-                             }
-                             return null;
-                           }}
-                         />
-                         <Line
-                           type="monotone"
-                           dataKey="flow"
-                           stroke="#8b5cf6"
-                           strokeWidth={3}
-                           dot={false}
-                           activeDot={{ r: 4, stroke: '#8b5cf6', strokeWidth: 2, fill: '#fff' }}
-                         />
-                       </LineChart>
-                     </ResponsiveContainer>
+                   <div ref={chartContainerRef} className="h-64 lg:h-80 w-full">
+                     {shouldLoadFlowChart && (
+                       <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-default-500">图表加载中...</div>}>
+                         <FlowTrendChart data={flowChartData} formatFlow={formatFlow} />
+                       </Suspense>
+                     )}
                    </div>
                </div>
              )}
@@ -1054,7 +1057,7 @@ export default function DashboardPage() {
              </div>
            </CardHeader>
            <CardBody className="pt-0">
-            {groupedForwards().length === 0 ? (
+            {forwardGroups.length === 0 ? (
               <div className="text-center py-12">
                 <svg className="w-12 h-12 text-default-400 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 9l4-4 4 4m0 6l-4 4-4-4" />
@@ -1063,8 +1066,8 @@ export default function DashboardPage() {
               </div>
             ) : (
                              <div className="space-y-4">
-                 {groupedForwards().map((group) => (
-                   <div key={group.tunnelName} className="border border-gray-200 dark:border-default-100 rounded-lg p-3 lg:p-4">
+                 {forwardGroups.map((group) => (
+                   <div key={group.tunnelId} className="border border-gray-200 dark:border-default-100 rounded-lg p-3 lg:p-4">
                      <div className="flex items-center justify-between mb-3">
                        <h3 className="font-semibold text-foreground">{group.tunnelName}</h3>
                        <span className="px-2 py-1 bg-primary-100 dark:bg-primary-500/20 text-primary-700 dark:text-primary-300 rounded-md text-sm">

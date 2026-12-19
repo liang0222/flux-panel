@@ -122,7 +122,7 @@ export default function NodePage() {
       } else {
         toast.error(res.msg || '加载节点列表失败');
       }
-    } catch (error) {
+    } catch {
       toast.error('网络错误，请重试');
     } finally {
       setLoading(false);
@@ -159,7 +159,7 @@ export default function NodePage() {
         try {
           const data = JSON.parse(event.data);
           handleWebSocketMessage(data);
-        } catch (error) {
+        } catch {
           // 解析失败时不输出错误信息
         }
       };
@@ -172,7 +172,7 @@ export default function NodePage() {
         websocketRef.current = null;
         attemptReconnect();
       };
-    } catch (error) {
+    } catch {
       attemptReconnect();
     }
   };
@@ -246,7 +246,7 @@ export default function NodePage() {
                 uptime: currentUptime
               }
             };
-          } catch (error) {
+          } catch {
             return node;
           }
         }
@@ -500,7 +500,7 @@ export default function NodePage() {
       } else {
         toast.error(res.msg || '删除失败');
       }
-    } catch (error) {
+    } catch {
       toast.error('网络错误，请重试');
     } finally {
       setDeleteLoading(false);
@@ -519,7 +519,7 @@ export default function NodePage() {
         try {
           await navigator.clipboard.writeText(res.data);
           toast.success('安装命令已复制到剪贴板');
-        } catch (copyError) {
+        } catch {
           // 复制失败，显示安装命令模态框
           setInstallCommand(res.data);
           setCurrentNodeName(node.name);
@@ -528,7 +528,7 @@ export default function NodePage() {
       } else {
         toast.error(res.msg || '获取安装命令失败');
       }
-    } catch (error) {
+    } catch {
       toast.error('获取安装命令失败');
     } finally {
       setNodeList(prev => prev.map(n => 
@@ -543,7 +543,7 @@ export default function NodePage() {
       await navigator.clipboard.writeText(installCommand);
       toast.success('安装命令已复制到剪贴板');
       setInstallCommandModal(false);
-    } catch (error) {
+    } catch {
       toast.error('复制失败，请手动选择文本复制');
     }
   };
@@ -586,7 +586,7 @@ export default function NodePage() {
       } else {
         toast.error(res.msg || (isEdit ? '更新失败' : '创建失败'));
       }
-    } catch (error) {
+    } catch {
       toast.error('网络错误，请重试');
     } finally {
       setSubmitLoading(false);

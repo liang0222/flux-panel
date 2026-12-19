@@ -194,7 +194,7 @@ export default function UserPage() {
       } else {
         toast.error(response.msg || '获取用户列表失败');
       }
-    } catch (error) {
+    } catch {
       toast.error('获取用户列表失败');
     } finally {
       setLoading(false);
@@ -232,7 +232,7 @@ export default function UserPage() {
       } else {
         toast.error(response.msg || '获取隧道权限列表失败');
       }
-    } catch (error) {
+    } catch {
       toast.error('获取隧道权限列表失败');
     } finally {
       setTunnelListLoading(false);
@@ -293,7 +293,7 @@ export default function UserPage() {
       } else {
         toast.error(response.msg || '删除失败');
       }
-    } catch (error) {
+    } catch {
       toast.error('删除失败');
     }
   };
@@ -324,7 +324,7 @@ export default function UserPage() {
       } else {
         toast.error(response.msg || (isEdit ? '更新失败' : '创建失败'));
       }
-    } catch (error) {
+    } catch {
       toast.error(isEdit ? '更新失败' : '创建失败');
     } finally {
       setUserFormLoading(false);
@@ -378,7 +378,7 @@ export default function UserPage() {
       } else {
         toast.error(response.msg || '分配失败');
       }
-    } catch (error) {
+    } catch {
       toast.error('分配失败');
     } finally {
       setAssignLoading(false);
@@ -417,7 +417,7 @@ export default function UserPage() {
       } else {
         toast.error(response.msg || '更新失败');
       }
-    } catch (error) {
+    } catch {
       toast.error('更新失败');
     } finally {
       setEditTunnelLoading(false);
@@ -444,7 +444,7 @@ export default function UserPage() {
       } else {
         toast.error(response.msg || '删除失败');
       }
-    } catch (error) {
+    } catch {
       toast.error('删除失败');
     }
   };
@@ -473,7 +473,7 @@ export default function UserPage() {
       } else {
         toast.error(response.msg || '重置失败');
       }
-    } catch (error) {
+    } catch {
       toast.error('重置失败');
     } finally {
       setResetFlowLoading(false);
@@ -506,7 +506,7 @@ export default function UserPage() {
       } else {
         toast.error(response.msg || '重置失败');
       }
-    } catch (error) {
+    } catch {
       toast.error('重置失败');
     } finally {
       setResetTunnelFlowLoading(false);

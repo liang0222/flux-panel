@@ -188,7 +188,8 @@ export default function LimitPage() {
       if (isEdit) {
         res = await updateSpeedLimit(form);
       } else {
-        const { id, ...createData } = form;
+        const createData = { ...form };
+        delete createData.id;
         res = await createSpeedLimit(createData);
       }
       
