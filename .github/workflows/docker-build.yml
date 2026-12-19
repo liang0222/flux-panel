@@ -17,6 +17,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: vite-frontend/package-lock.json
+      - name: Test and build browser and mobile frontends
+        working-directory: vite-frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+          npm run build:mobile
+
   verify-java:
     runs-on: ubuntu-latest
     steps:
@@ -83,7 +102,7 @@ jobs:
 
   release-preflight:
     if: github.repository == 'liang0222/flux-panel' && github.ref_type == 'tag' && startsWith(github.ref_name, '2.0.7-beta-r')
-    needs: [verify-java, verify-go, verify-deploy]
+    needs: [verify-frontend, verify-java, verify-go, verify-deploy]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

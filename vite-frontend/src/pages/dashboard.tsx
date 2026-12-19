@@ -102,7 +102,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     const chartContainer = chartContainerRef.current;
-    if (!chartContainer) {
+    if (loading || shouldLoadFlowChart || !chartContainer) {
       return;
     }
 
@@ -123,7 +123,7 @@ export default function DashboardPage() {
     observer.observe(chartContainer);
 
     return () => observer.disconnect();
-  }, []);
+  }, [loading, statisticsFlows.length, shouldLoadFlowChart]);
 
   // 检查有效期通知
   const checkExpirationNotifications = (userInfo: UserInfo, tunnels: UserTunnel[]) => {
