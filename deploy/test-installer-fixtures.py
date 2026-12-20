@@ -207,6 +207,14 @@ if args[0] == 'compose':
 if args[:2] == ['container', 'inspect']:
     if not containers:
         sys.exit(1)
+    if args[2:3] == ['--format']:
+        assert args[3] == '{{index .Config.Labels "com.docker.compose.project.working_dir"}}'
+        for name in args[4:]:
+            container = next((c for c in containers if c['Name'] == '/' + name), None)
+            if container is None:
+                sys.exit(1)
+            print(container['Config']['Labels'].get('com.docker.compose.project.working_dir', ''))
+        sys.exit(0)
     # Docker's health timestamps may change between preflight and cutover.
     for c in containers:
         c['State']['Health'] = {'pid': os.getpid()}
@@ -288,8 +296,8 @@ class Installers(unittest.TestCase):
         path = self.base / 'events'
         return path.read_text().splitlines() if path.exists() else []
 
-    def exec_script(self, args, input_text, ok, **overrides):
-        result = subprocess.run(['bash', *args], input=input_text, cwd=self.base,
+    def exec_script(self, args, input_text, ok, cwd=None, **overrides):
+        result = subprocess.run(['bash', *args], input=input_text, cwd=cwd or self.base,
                                 env={**self.env, **overrides}, capture_output=True, text=True, timeout=30)
         # Output is deliberately not echoed on failures; it could contain a secret regression.
         self.assertEqual(result.returncode == 0, ok, f'exit {result.returncode}; events {self.events()}')
@@ -301,8 +309,8 @@ class Installers(unittest.TestCase):
     def fixture_secrets():
         return ('fixture123456789', 'Aa1234567890%$fixture-test-material-00000', 'fixture-agent-secret-123')
 
-    def panel(self, choice, ok=True, **env):
-        return self.exec_script([str(ROOT / 'panel_install.sh')], choice, ok, **env)
+    def panel(self, choice, ok=True, cwd=None, **env):
+        return self.exec_script([str(ROOT / 'panel_install.sh')], choice, ok, cwd=cwd, **env)
 
     def panel_with_missing_dependencies(self, ok=True):
         return self.exec_script(['-c', r'''
@@ -400,7 +408,8 @@ class Installers(unittest.TestCase):
         (self.base / 'enabled').touch()
         self.set_state(**state)
 
-    def legacy_panel(self, dual=False, strong=False, wrong_project=False, **state):
+    def legacy_panel(self, dual=False, strong=False, wrong_project=False, directory=None, **state):
+        directory = directory or self.base
         name = 'v6' if dual else 'v4'
         template = (ROOT / f'docker-compose-{name}.yml').read_text()
         template = template.replace('${JWT_SECRET:?请先在 .env 设置随机 JWT_SECRET（openssl rand -hex 32）}', '${JWT_SECRET}')
@@ -408,10 +417,10 @@ class Installers(unittest.TestCase):
             template = template.replace(f'${{{role}_BIND_IP-127.0.0.1}}:', '0.0.0.0:' if dual else '')
             template = template.replace(f'${{{role}_PORT:-{default}}}', f'${{{role}_PORT}}')
             template = template.replace(f'${{{role}_BIND_IPV6:-::1}}', '::')
-        (self.base / 'docker-compose.yml').write_text(template)
+        (directory / 'docker-compose.yml').write_text(template)
         secret = self.fixture_secrets()[int(strong)]
         dotenv = f"JWT_SECRET='{secret}'\nBACKEND_PORT=16365\nFRONTEND_PORT=16366\nPANEL_ALLOWED_ORIGINS=https://example.test\n"
-        (self.base / '.env').write_text(dotenv)
+        (directory / '.env').write_text(dotenv)
         containers = []
         for i, role, container_name, target, published in [(0, 'backend', 'springboot-backend', 6365, 16365),
                                                           (1, 'frontend', 'vite-frontend', 80, 16366)]:
@@ -423,8 +432,8 @@ class Installers(unittest.TestCase):
                 'State': {'Running': True}, 'HostConfig': {'PortBindings': {f'{target}/tcp': bindings}},
                 'Config': {'Env': ['JWT_SECRET=' + secret] if role == 'backend' else [], 'Labels': {
                     'com.docker.compose.project': 'historical-panel', 'com.docker.compose.service': role,
-                    'com.docker.compose.project.config_files': str(self.base / 'docker-compose.yml'),
-                    'com.docker.compose.project.working_dir': '/different/project' if wrong_project else str(self.base),
+                    'com.docker.compose.project.config_files': str(directory / 'docker-compose.yml'),
+                    'com.docker.compose.project.working_dir': '/different/project' if wrong_project else str(directory),
                     'com.docker.compose.oneoff': 'False',
                 }},
                 'Mounts': [{'Name': name, 'Destination': dest, 'Type': 'volume'}
@@ -548,6 +557,90 @@ class Installers(unittest.TestCase):
         self.assertTrue(backend['environment']['JWT_SECRET'] == self.fixture_secrets()[1].replace('$', '$$'))
         self.assertEqual([(p['host_ip'], p['published']) for p in backend['ports']],
                          [('0.0.0.0', '16365'), ('::', '16365')])
+
+    def test_panel_update_discovers_directory_from_relative_standalone_script(self):
+        deployment = self.base / 'panel with spaces'
+        deployment.mkdir()
+        self.legacy_panel(strong=True, directory=deployment)
+        scripts = self.base / 'scripts'
+        scripts.mkdir()
+        shutil.copyfile(ROOT / 'panel_install.sh', scripts / 'panel_install.sh')
+        result = self.exec_script(['scripts/panel_install.sh'], '2\n', True)
+        self.assertIn('已自动定位面板安装目录', result.stdout)
+        self.assertIn(str(deployment), result.stdout)
+        self.assertEqual(self.model('attempted-model.json')['name'], 'historical-panel')
+        self.assertFalse((self.base / 'docker-compose.yml').exists())
+        self.assertFalse((self.base / '.env').exists())
+        self.assertEqual(list(deployment.glob('.flux-panel*')), [])
+
+    def test_panel_uninstall_discovers_directory_and_requires_confirmation(self):
+        self.legacy_panel()
+        caller = self.base / 'caller'
+        caller.mkdir()
+        self.panel('3\nn\n', cwd=caller)
+        self.assertEqual(self.events(), [])
+        self.panel('3\ny\n', cwd=caller)
+        self.assertEqual(self.events(), ['docker:stop', 'docker:rm'])
+        self.assertTrue((self.base / '.env').exists())
+
+    def test_panel_discovery_rejects_mismatched_directory_labels(self):
+        self.legacy_panel()
+        state = json.loads(self.state.read_text())
+        state['containers'][1]['Config']['Labels']['com.docker.compose.project.working_dir'] = '/different/project'
+        self.set_state(**state)
+        caller = self.base / 'caller'
+        caller.mkdir()
+        result = self.panel('2\n', ok=False, cwd=caller)
+        self.assertIn('安装目录标签缺失或不一致', result.stderr)
+        self.assertEqual(self.events(), [])
+        self.assertEqual(list(self.base.glob('.flux-panel*')), [])
+
+    def test_panel_discovery_reports_missing_original_configuration(self):
+        self.legacy_panel()
+        (self.base / '.env').unlink()
+        caller = self.base / 'caller'
+        caller.mkdir()
+        result = self.panel('2\n', ok=False, cwd=caller)
+        self.assertIn('请先恢复原配置', result.stderr)
+        self.assertEqual(self.events(), [])
+
+    def test_panel_discovery_preserves_explicit_partial_configuration(self):
+        self.legacy_panel()
+        caller = self.base / 'caller'
+        caller.mkdir()
+        (caller / '.env').write_text('FRONTEND_PORT=26366\n')
+        result = self.panel('2\n', ok=False, cwd=caller)
+        self.assertIn('当前目录缺少现有 Compose 或 .env', result.stderr)
+        self.assertNotIn('已自动定位', result.stdout)
+        self.assertEqual((caller / '.env').read_text(), 'FRONTEND_PORT=26366\n')
+        self.assertEqual(self.events(), [])
+
+    def test_panel_discovery_requires_existing_containers(self):
+        result = self.panel('2\n', ok=False)
+        self.assertIn('无法读取既有面板容器的安装目录', result.stderr)
+        self.assertEqual(self.events(), [])
+        self.assertEqual(list(self.base.glob('.flux-panel*')), [])
+
+    def test_panel_discovery_still_checks_full_container_ownership(self):
+        self.legacy_panel()
+        state = json.loads(self.state.read_text())
+        state['containers'][1]['Config']['Labels']['com.docker.compose.project'] = 'different-panel'
+        self.set_state(**state)
+        caller = self.base / 'caller'
+        caller.mkdir()
+        result = self.panel('2\n', ok=False, cwd=caller)
+        self.assertIn('容器标签与当前目录、配置或服务不匹配', result.stderr)
+        self.assertEqual(self.events(), [])
+
+    def test_panel_discovered_directory_keeps_rollback_in_original_directory(self):
+        original, dotenv = self.legacy_panel(up_failure=True, strong=True)
+        caller = self.base / 'caller'
+        caller.mkdir()
+        self.panel('2\n', ok=False, cwd=caller)
+        self.assertEqual((self.base / 'docker-compose.yml').read_text(), original)
+        self.assertEqual((self.base / '.env').read_text(), dotenv)
+        self.assertEqual(self.events().count('compose:up'), 2)
+        self.assertEqual(list(caller.iterdir()), [])
 
     def test_panel_update_rollback(self):
         original, dotenv = self.legacy_panel(up_failure=True, strong=True)

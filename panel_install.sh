@@ -161,7 +161,7 @@ panel_prepare_dependencies() {
 }
 
 panel_init() {
-  PANEL_DIR=$(pwd -P) || return 1
+  PANEL_DIR=$(cd -- "${1:-.}" && pwd -P) || return 1
   PANEL_FILE="$PANEL_DIR/docker-compose.yml"
   PANEL_ENV="$PANEL_DIR/.env"
   if [[ -L $PANEL_FILE || -L $PANEL_ENV ]]; then
@@ -169,6 +169,34 @@ panel_init() {
     return 1
   fi
   [[ $PANEL_HEALTH_TIMEOUT =~ ^[1-9][0-9]{0,3}$ ]] || panel_error '健康检查时间配置无效。'
+}
+
+# 更新和卸载可从其他目录启动，部署路径取自两个既有面板容器的共同标签。
+# 后续仍由 panel_identify_existing 核验项目、配置文件、服务和数据卷归属。
+panel_resolve_existing_directory() {
+  local mode="$1" locations directory
+  local -a directories=()
+  [[ $mode != install ]] || return 0
+  # 当前目录存在部分配置时保留它作为明确目标，交给原有校验报告缺失项。
+  [[ ! -e $PANEL_FILE && ! -e $PANEL_ENV ]] || return 0
+  if ! locations=$(docker container inspect --format \
+      '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' \
+      springboot-backend vite-frontend 2>/dev/null); then
+    panel_error '当前目录缺少现有 Compose 或 .env，且无法读取既有面板容器的安装目录。请在原安装目录重试。'
+    return 1
+  fi
+  mapfile -t directories <<< "$locations"
+  if [[ ${#directories[@]} != 2 || ${directories[0]} != /* || ${directories[0]} != "${directories[1]}" ]]; then
+    panel_error '两个面板容器的安装目录标签缺失或不一致，请在原安装目录核对配置。'
+    return 1
+  fi
+  directory=${directories[0]}
+  if [[ ! -f $directory/docker-compose.yml || ! -f $directory/.env ]]; then
+    panel_error "检测到的安装目录缺少 Compose 或 .env：$directory。请先恢复原配置。"
+    return 1
+  fi
+  panel_init "$directory" || return 1
+  printf '📂 已自动定位面板安装目录：%s\n' "$PANEL_DIR"
 }
 
 panel_lock() {
@@ -631,7 +659,7 @@ panel_remove_containers() {
 panel_transaction() (
   umask 077
   local mode="$1" work='' changed=0 start_attempted=0 failed_rollback=0 rc=0 variant tag service
-  panel_init && panel_lock || exit 1
+  panel_init && panel_resolve_existing_directory "$mode" && panel_lock || exit 1
   panel_finish() {
     rc=$?
     trap - EXIT

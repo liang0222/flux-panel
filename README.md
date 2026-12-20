@@ -122,7 +122,15 @@ sed -n 's/^INITIAL_ADMIN_PASSWORD=//p' .env
 
 #### 升级已有面板
 
-进入原 `docker-compose.yml` 和 `.env` 所在目录，用上面的命令下载新版脚本并选 `2`。更新保留已有端口、监听地址和数据。手动部署、IPv6、备份和回滚见[部署指南](deploy/README.md)。
+更新前先备份 SQLite 和安装目录中的配置。修复版更新入口支持从 `/root` 等目录运行，选择 `2` 后会根据现有前后端容器的标签自动定位安装目录，并使用原来的 `docker-compose.yml` 和 `.env`。当前更新目标为 `2.0.7-beta-r17`，保留已有端口、监听地址和数据。
+
+```bash
+curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 60 https://raw.githubusercontent.com/liang0222/flux-panel/refs/heads/feat/port-traffic-ranking/panel_install.sh -o panel_install.sh && bash panel_install.sh
+```
+
+国内服务器可将上述地址换成 `https://cdn.jsdelivr.net/gh/liang0222/flux-panel@feat/port-traffic-ranking/panel_install.sh`。分支地址提供最新更新入口，脚本内的镜像版本和 Compose 摘要仍固定到已发布版本。
+
+旧版脚本提示“当前目录缺少现有 Compose 或 .env”时，可先用 `docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' springboot-backend` 查看原安装目录，进入该目录后重新执行更新。若原目录中的配置已经丢失，需要先恢复原配置。手动部署、IPv6、备份和回滚见[部署指南](deploy/README.md)。
 
 <details>
 <summary>已有面板仅监听本机时，开放前端 IP 访问</summary>
