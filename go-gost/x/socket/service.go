@@ -14,6 +14,29 @@ import (
 	"github.com/go-gost/x/registry"
 )
 
+type activeServiceInfo struct {
+	Name string `json:"name"`
+	Addr string `json:"addr"`
+}
+
+func listActiveServices() []activeServiceInfo {
+	cfg := config.Global()
+	if cfg == nil {
+		return nil
+	}
+	activeServices := make([]activeServiceInfo, 0, len(cfg.Services))
+	for _, serviceConfig := range cfg.Services {
+		if serviceConfig == nil || serviceConfig.Name == "" || serviceConfig.Addr == "" {
+			continue
+		}
+		activeServices = append(activeServices, activeServiceInfo{
+			Name: serviceConfig.Name,
+			Addr: serviceConfig.Addr,
+		})
+	}
+	return activeServices
+}
+
 func createServices(req createServicesRequest) error {
 
 	if len(req.Data) == 0 {

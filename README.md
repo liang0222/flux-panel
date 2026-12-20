@@ -39,7 +39,7 @@
 
 ## 部署流程
 
-面板镜像和 Linux 节点均使用 `2.0.7-beta-r17`，支持 `amd64` 和 `arm64`。已有部署请先备份配置和 SQLite，再升级面板并验证健康状态，最后分批升级节点。
+面板镜像和 Linux 节点均使用 `2.0.7-beta-r18`，支持 `amd64` 和 `arm64`。已有部署请先备份配置和 SQLite，再升级面板并验证健康状态，最后分批升级节点。
 
 ### 面板端
 
@@ -48,7 +48,7 @@
 在 Debian 或 Ubuntu 服务器上，以 root 进入存放面板配置的空目录。用下面的命令安装，选 `1`，两个端口提示直接回车即可。脚本会自动补齐缺少的依赖。Alpine 使用下方专用命令。
 
 ```bash
-curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r17/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
+curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r18/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
 ```
 
 **国内服务器一键安装（面板端）**
@@ -56,7 +56,7 @@ curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent
 通过 jsDelivr 下载脚本。首次安装选 `1`，已有面板在原安装目录执行并选 `2`。
 
 ```bash
-curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r17/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
+curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r18/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
 ```
 
 面板依赖由系统 APT 或 APK 软件源提供，面板镜像由 Docker Hub 提供。服务器还需能访问这些下载源。Alpine 使用软件仓库提供的 Docker Compose，其他系统缺少兼容版本时会从 GitHub 下载。
@@ -68,7 +68,7 @@ curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-
 在启用 `main` 和 `community` 软件源的 Alpine 3.22 及以上版本主机上运行。脚本会补齐 Bash、Python、OpenSSL、Docker 和 Compose，通过 OpenRC 配置 Docker 开机启动。
 
 ```sh
-apk add --no-cache curl ca-certificates && curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r17/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 sh panel_install.sh
+apk add --no-cache curl ca-certificates && curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r18/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 sh panel_install.sh
 ```
 
 安装完成后打开 `http://服务器IP:6366/`。如果改过前端端口，用实际端口替换 `6366`。防火墙或云安全组有入站限制时，只需允许访问来源连接前端端口。后端默认继续监听本机 `127.0.0.1:6365`。
@@ -83,7 +83,7 @@ apk add --no-cache curl ca-certificates && curl -q -fsSL --proto '=https' --prot
 set -eu
 mkdir -p /opt/flux-panel
 cd /opt/flux-panel
-VERSION=2.0.7-beta-r17
+VERSION=2.0.7-beta-r18
 
 curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 60 \
   "https://cdn.jsdelivr.net/gh/liang0222/flux-panel@${VERSION}/deploy/docker-compose.registry.yml" \
@@ -122,7 +122,7 @@ sed -n 's/^INITIAL_ADMIN_PASSWORD=//p' .env
 
 #### 升级已有面板
 
-更新前先备份 SQLite 和安装目录中的配置。修复版更新入口支持从 `/root` 等目录运行，选择 `2` 后会根据现有前后端容器的标签自动定位安装目录，并使用原来的 `docker-compose.yml` 和 `.env`。当前更新目标为 `2.0.7-beta-r17`，保留已有端口、监听地址和数据。
+更新前先备份 SQLite 和安装目录中的配置。修复版更新入口支持从 `/root` 等目录运行，选择 `2` 后会根据现有前后端容器的标签自动定位安装目录，并使用原来的 `docker-compose.yml` 和 `.env`。当前更新目标为 `2.0.7-beta-r18`，保留已有端口、监听地址和数据。
 
 ```bash
 curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 60 https://raw.githubusercontent.com/liang0222/flux-panel/refs/heads/feat/port-traffic-ranking/panel_install.sh -o panel_install.sh && bash panel_install.sh
@@ -173,7 +173,7 @@ BASH
 也可以在节点服务器手动运行安装器，选 `1` 后按提示填写面板地址和节点密钥：
 
 ```bash
-(curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 -o ./install.sh https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r17/install.sh || curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 -o ./install.sh https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r17/install.sh) && bash ./install.sh
+(curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 -o ./install.sh https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r18/install.sh || curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 -o ./install.sh https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r18/install.sh) && bash ./install.sh
 ```
 
 **国内服务器一键安装（节点端）**
@@ -181,7 +181,7 @@ BASH
 通过 jsDelivr 下载脚本，节点二进制优先走 jsDelivr 压缩包，再回退到其他下载源。运行后选 `1`，填写节点能访问的面板地址（如 `http://面板公网IP:6366`）和对应的节点密钥。
 
 ```bash
-curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r17/install.sh -o install.sh && FLUX_AGENT_DOWNLOAD=mirror bash install.sh
+curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r18/install.sh -o install.sh && FLUX_AGENT_DOWNLOAD=mirror bash install.sh
 ```
 
 **Alpine 一键安装（节点端）**
@@ -189,14 +189,14 @@ curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-
 在 Alpine 主机上运行下面的命令，选 `1` 安装。脚本会自动补齐 Bash、curl、证书和 flock，创建 OpenRC 节点服务并启用开机启动。节点使用静态 Linux 二进制，兼容 Alpine 的 musl 环境。
 
 ```sh
-apk add --no-cache curl ca-certificates && curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r17/install.sh -o install.sh && FLUX_AGENT_DOWNLOAD=mirror sh install.sh
+apk add --no-cache curl ca-certificates && curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r18/install.sh -o install.sh && FLUX_AGENT_DOWNLOAD=mirror sh install.sh
 ```
 
 Alpine 使用 `rc-service flux_agent status` 查看状态、`rc-service flux_agent restart` 重启。节点日志保存到 `/var/log/flux_agent.log`，内存设置保存在 `/etc/conf.d/flux_agent`。安装、更新和卸载沿用同一个菜单，更新会保留节点身份、连接配置和转发规则。
 
-通用命令从 GitHub 下载脚本失败时自动改用 jsDelivr。安装器先检查面板地址和节点密钥。国内模式优先从 jsDelivr 下载对应架构的 gzip 压缩包，自动解压后核对脚本内固定的 SHA-256。CDN 不可用时依次尝试其他下载源。普通模式优先使用 [GitHub Release](https://github.com/liang0222/flux-panel/releases/tag/2.0.7-beta-r17)。下载过程显示进度和具体错误，失败时保留已有节点服务。
+通用命令从 GitHub 下载脚本失败时自动改用 jsDelivr。安装器先检查面板地址和节点密钥。国内模式优先从 jsDelivr 下载对应架构的 gzip 压缩包，自动解压后核对脚本内固定的 SHA-256。CDN 不可用时依次尝试其他下载源。普通模式优先使用 [GitHub Release](https://github.com/liang0222/flux-panel/releases/tag/2.0.7-beta-r18)。下载过程显示进度和具体错误，失败时保留已有节点服务。
 
-节点压缩包由发布流水线自动生成并保存到独立的 `agent-版本号` 标签，每个文件小于 20 MB，供 jsDelivr 分发。流水线会从公网 CDN 下载两个架构的文件，与构建产物逐字节比较，通过后才公开 Release。已有面板可以直接使用新版节点脚本。
+节点压缩包由发布流水线自动生成并保存到独立的 `agent-版本号` 标签，每个文件小于 20 MB，供 jsDelivr 分发。流水线会从公网 CDN 下载两个架构的文件，与构建产物逐字节比较，通过后才公开 Release。r18 节点会把当前 GOST 服务监听端口报告给面板，分配隧道和转发端口时会跳过这些端口。已有面板可以直接使用新版节点脚本，旧节点仍可连接，但需升级节点端才能启用运行端口检查。
 
 已有节点因地址填错而离线时，在「网站配置」保存正确地址，再回「节点监控」复制原节点的安装命令，在原节点服务器执行即可。菜单 `2` 只升级程序，会继续使用原地址。
 
@@ -211,7 +211,7 @@ set -eu
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates gzip python3
 
-VERSION=2.0.7-beta-r17
+VERSION=2.0.7-beta-r18
 PANEL_ADDR='http://面板公网IP:6366'
 NODE_SECRET='从节点监控复制的密钥'
 curl -fsS "$PANEL_ADDR/flow/test" | grep -qx test

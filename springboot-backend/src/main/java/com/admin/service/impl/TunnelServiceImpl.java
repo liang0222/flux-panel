@@ -586,17 +586,22 @@ public class TunnelServiceImpl extends ServiceImpl<TunnelMapper, Tunnel> impleme
             forwardUsedPorts.add(forwardPort.getPort());
         }
         usedPorts.addAll(forwardUsedPorts);
+        usedPorts.addAll(GostUtil.getActiveServicePorts(nodeId, null));
 
         // 3. 从可用端口范围中筛选未被占用的端口
         List<Integer> parsedPorts = parsePorts(node.getPort());
-        List<Integer> availablePorts = parsedPorts.stream()
-                .filter(p -> !usedPorts.contains(p))
-                .toList();
+        List<Integer> availablePorts = filterAvailablePorts(parsedPorts, usedPorts);
 
         if (availablePorts.isEmpty()) {
             throw new RuntimeException("节点端口已满，无可用端口");
         }
         return availablePorts.getFirst();
+    }
+
+    static List<Integer> filterAvailablePorts(List<Integer> candidatePorts, Set<Integer> usedPorts) {
+        return candidatePorts.stream()
+                .filter(port -> !usedPorts.contains(port))
+                .toList();
     }
 
     public static List<Integer> parsePorts(String input) {

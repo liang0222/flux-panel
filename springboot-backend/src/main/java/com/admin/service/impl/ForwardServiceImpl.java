@@ -993,11 +993,11 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             forwardUsedPorts.add(forwardPort.getPort());
         }
         usedPorts.addAll(forwardUsedPorts);
+        String ignoredServicePrefix = forward_id == null || forward_id <= 0 ? null : forward_id + "_";
+        usedPorts.addAll(GostUtil.getActiveServicePorts(nodeId, ignoredServicePrefix));
 
         List<Integer> parsedPorts = TunnelServiceImpl.parsePorts(node.getPort());
-        return parsedPorts.stream()
-                .filter(p -> !usedPorts.contains(p))
-                .toList();
+        return TunnelServiceImpl.filterAvailablePorts(parsedPorts, usedPorts);
     }
 
 

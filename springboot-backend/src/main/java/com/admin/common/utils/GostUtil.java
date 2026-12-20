@@ -8,12 +8,75 @@ import com.alibaba.fastjson2.JSONObject;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 @Slf4j
 public class GostUtil {
+
+    /**
+     * Returns ports currently held by GOST listeners on a node. Older agents do not
+     * implement this read-only command, so they retain the database-only allocator.
+     */
+    public static Set<Integer> getActiveServicePorts(Long nodeId, String ignoredServicePrefix) {
+        GostDto response = WebSocketServer.send_msg(nodeId, new JSONObject(), "GetActiveServices");
+        String message = response == null || response.getMsg() == null ? "节点无响应" : response.getMsg();
+        if (!Objects.equals(message, "OK")) {
+            if (message.contains("未知命令类型") || message.toLowerCase().contains("unknown command")) {
+                log.warn("节点 {} 尚不支持运行服务端口查询，端口分配暂按面板记录执行，请升级节点端", nodeId);
+                return Collections.emptySet();
+            }
+            throw new RuntimeException("读取节点当前监听端口失败: " + message);
+        }
+
+        return parseActiveServicePorts(response.getData(), ignoredServicePrefix);
+    }
+
+    static Set<Integer> parseActiveServicePorts(Object responseData, String ignoredServicePrefix) {
+        if (!(responseData instanceof JSONObject data)) {
+            return Collections.emptySet();
+        }
+        JSONArray services = data.getJSONArray("services");
+        if (services == null || services.isEmpty()) {
+            return Collections.emptySet();
+        }
+
+        Set<Integer> ports = new HashSet<>();
+        for (Object item : services) {
+            if (!(item instanceof JSONObject service)) {
+                continue;
+            }
+            String name = service.getString("name");
+            if (ignoredServicePrefix != null && name != null && name.startsWith(ignoredServicePrefix)) {
+                continue;
+            }
+            Integer port = parseListenerPort(service.getString("addr"));
+            if (port != null) {
+                ports.add(port);
+            }
+        }
+        return ports;
+    }
+
+    static Integer parseListenerPort(String address) {
+        if (StringUtils.isBlank(address)) {
+            return null;
+        }
+        int separator = address.lastIndexOf(':');
+        if (separator < 0 || separator == address.length() - 1) {
+            return null;
+        }
+        try {
+            int port = Integer.parseInt(address.substring(separator + 1));
+            return port >= 1 && port <= 65535 ? port : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
 
 
     public static GostDto AddLimiters(Long node_id, Long name, String speed) {

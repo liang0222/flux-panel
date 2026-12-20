@@ -374,6 +374,12 @@ func (w *WebSocketReporter) routeCommand(ctx context.Context, cmd CommandMessage
 	response.RequestId = cmd.RequestId
 
 	switch cmd.Type {
+	case "GetActiveServices":
+		response.Type = "GetActiveServicesResponse"
+		response.Data = map[string][]activeServiceInfo{
+			"services": listActiveServices(),
+		}
+
 	// Service 相关命令
 	case "AddService":
 		err = w.handleAddService(cmd.Data)
@@ -431,7 +437,7 @@ func (w *WebSocketReporter) routeCommand(ctx context.Context, cmd CommandMessage
 	}
 
 	// Only forwarding mutations write the forwarding file. SetProtocol persists its own file.
-	if err == nil && response.Type != "TcpPingResponse" && response.Type != "SetProtocolResponse" {
+	if err == nil && response.Type != "TcpPingResponse" && response.Type != "SetProtocolResponse" && response.Type != "GetActiveServicesResponse" {
 		if saveErr := saveConfig(w.persistPath); saveErr != nil {
 			fmt.Printf("转发配置写入失败: %v\n", saveErr)
 			err = fmt.Errorf("运行配置已更新，持久化失败: %w", saveErr)
