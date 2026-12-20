@@ -149,6 +149,11 @@ public class FlowRateService {
      */
     private List<RealtimeFlowTracker.ForwardRate> selectTopForwards(
             List<RealtimeFlowTracker.ForwardRate> rates) {
+        if (rates.size() <= TOP_FORWARD_LIMIT) {
+            List<RealtimeFlowTracker.ForwardRate> result = new ArrayList<>(rates);
+            result.sort(Comparator.comparingLong(RealtimeFlowTracker.ForwardRate::getTotalRate).reversed());
+            return result;
+        }
         PriorityQueue<RealtimeFlowTracker.ForwardRate> top = new PriorityQueue<>(TOP_FORWARD_LIMIT,
                 Comparator.comparingLong(RealtimeFlowTracker.ForwardRate::getTotalRate));
         for (RealtimeFlowTracker.ForwardRate rate : rates) {

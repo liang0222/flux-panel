@@ -79,12 +79,17 @@ public class RealtimeFlowTracker {
                 if (!Objects.equals(bucket.userId, userId)) {
                     bucket.samples.clear();
                     bucket.lastReportTime = 0L;
+                    bucket.samplesOrdered = true;
                 }
                 bucket.userId = userId;
                 bucket.userName = userName;
                 bucket.lastReportTime = Math.max(bucket.lastReportTime, timestamp);
+                long previousSampleTime = bucket.samples.isEmpty()
+                        ? timestamp
+                        : bucket.samples.peekLast().timestamp;
+                boolean appendInOrder = bucket.samplesOrdered && timestamp >= previousSampleTime;
                 bucket.samples.addLast(new Sample(timestamp, safeInBytes, safeOutBytes));
-                trim(bucket, bucket.lastReportTime - RETENTION_MS);
+                trim(bucket, bucket.lastReportTime - RETENTION_MS, appendInOrder);
                 return;
             }
         }
@@ -193,13 +198,29 @@ public class RealtimeFlowTracker {
         }
     }
 
-    private void trim(Bucket bucket, long cutoff) {
+    private void trim(Bucket bucket, long cutoff, boolean appendInOrder) {
+        if (appendInOrder) {
+            while (!bucket.samples.isEmpty() && bucket.samples.peekFirst().timestamp < cutoff) {
+                bucket.samples.removeFirst();
+            }
+            return;
+        }
+
         Iterator<Sample> samples = bucket.samples.iterator();
+        boolean ordered = true;
+        long previousTimestamp = Long.MIN_VALUE;
         while (samples.hasNext()) {
-            if (samples.next().timestamp < cutoff) {
+            Sample sample = samples.next();
+            if (sample.timestamp < cutoff) {
                 samples.remove();
+            } else {
+                if (sample.timestamp < previousTimestamp) {
+                    ordered = false;
+                }
+                previousTimestamp = sample.timestamp;
             }
         }
+        bucket.samplesOrdered = ordered;
     }
 
     private long bytesToRate(long bytes) {
@@ -273,6 +294,7 @@ public class RealtimeFlowTracker {
         private Integer userId;
         private String userName;
         private long lastReportTime;
+        private boolean samplesOrdered = true;
     }
 
     private static final class Sample {

@@ -82,6 +82,8 @@ class RealtimeFlowTrackerTest {
         tracker.record(1L, 20, "new-user", 500L, 0L, 2_000L);
 
         assertTrue(tracker.currentRates(10, 3_000L).isEmpty());
+        assertNull(tracker.lastReportTime(10));
+        assertEquals(2_000L, tracker.lastReportTime(20));
         List<RealtimeFlowTracker.ForwardRate> rates = tracker.currentRates(20, 3_000L);
         assertEquals(1, rates.size());
         assertEquals(50L, rates.get(0).getInRate());

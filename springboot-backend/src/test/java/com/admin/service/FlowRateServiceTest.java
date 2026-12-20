@@ -141,8 +141,8 @@ class FlowRateServiceTest {
     @DisplayName("端口排行只取前 10 条，保持总速率降序，且只查一次库")
     void topForwardsLimitedToTen() {
         List<RealtimeFlowTracker.ForwardRate> rates = new ArrayList<>();
-        for (int i = 1; i <= 15; i++) {
-            // 速率随 i 递减，模拟 tracker 已按降序返回
+        for (int i = 15; i >= 1; i--) {
+            // 输入顺序与速率顺序相反，确认前十名选择不依赖输入排序
             rates.add(new RealtimeFlowTracker.ForwardRate((long) i, 10, "user1", 1000L - i, 0L));
         }
         when(tracker.currentSnapshot(null)).thenReturn(rateSnapshot(rates));
