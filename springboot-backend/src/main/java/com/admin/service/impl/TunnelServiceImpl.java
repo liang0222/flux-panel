@@ -586,7 +586,9 @@ public class TunnelServiceImpl extends ServiceImpl<TunnelMapper, Tunnel> impleme
             forwardUsedPorts.add(forwardPort.getPort());
         }
         usedPorts.addAll(forwardUsedPorts);
-        usedPorts.addAll(GostUtil.getActiveServicePorts(nodeId, null));
+        if (Objects.equals(node.getStatus(), 1)) {
+            usedPorts.addAll(GostUtil.getActiveServicePorts(nodeId, null));
+        }
 
         // 3. 从可用端口范围中筛选未被占用的端口
         List<Integer> parsedPorts = parsePorts(node.getPort());
