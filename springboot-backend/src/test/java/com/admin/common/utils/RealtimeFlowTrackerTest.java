@@ -121,6 +121,29 @@ class RealtimeFlowTrackerTest {
     }
 
     @Test
+    @DisplayName("乱序到达的旧样本不会回退上报时间或清除新样本")
+    void outOfOrderSamplesKeepLatestReportTimeAndBucket() {
+        tracker.record(1L, 10, "user1", 100L, 0L, 200_000L);
+        tracker.record(1L, 10, "user1", 100L, 0L, 1_000L);
+
+        assertEquals(200_000L, tracker.lastReportTime());
+
+        tracker.cleanup(300_000L);
+
+        List<RealtimeFlowTracker.ForwardRate> rates = tracker.currentRates(null, 200_000L);
+        assertEquals(1, rates.size());
+        assertEquals(10L, rates.get(0).getInRate());
+    }
+
+    @Test
+    @DisplayName("查询时间之后的样本不计入当前速率")
+    void futureSamplesAreIgnored() {
+        tracker.record(1L, 10, "user1", 1_000L, 0L, 20_000L);
+
+        assertTrue(tracker.currentRates(null, 10_000L).isEmpty());
+    }
+
+    @Test
     @DisplayName("清理超过保留期没有上报的转发")
     void cleanupRemovesStaleBuckets() {
         tracker.record(1L, 10, "user1", 1000L, 0L, 1_000L);
