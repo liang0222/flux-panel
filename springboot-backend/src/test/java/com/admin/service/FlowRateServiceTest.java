@@ -45,8 +45,7 @@ class FlowRateServiceTest {
         forwardService = mock(ForwardService.class);
         forwardPortService = mock(ForwardPortService.class);
         flowRateService = new FlowRateService(tracker, forwardService, forwardPortService);
-        when(tracker.currentRates(any())).thenReturn(Collections.emptyList());
-        when(tracker.lastReportTime()).thenReturn(1_700_000_000_000L);
+        when(tracker.currentSnapshot(any())).thenReturn(rateSnapshot(Collections.emptyList()));
         when(forwardService.listByIds(anyList())).thenReturn(Collections.emptyList());
         when(forwardPortService.list(any(Wrapper.class))).thenReturn(Collections.emptyList());
     }
@@ -54,10 +53,10 @@ class FlowRateServiceTest {
     @Test
     @DisplayName("管理员范围汇总全部转发并给出最忙端口与最高用户")
     void adminAggregatesAllForwards() {
-        when(tracker.currentRates(null)).thenReturn(List.of(
+        when(tracker.currentSnapshot(null)).thenReturn(rateSnapshot(List.of(
                 new RealtimeFlowTracker.ForwardRate(1L, 10, "user1", 100L, 20L),
                 new RealtimeFlowTracker.ForwardRate(2L, 20, "user2", 50L, 10L)
-        ));
+        )));
         when(forwardService.listByIds(anyList())).thenReturn(List.of(forward(1L, "香港-01"), forward(2L, "日本-02")));
         when(forwardPortService.list(any(Wrapper.class))).thenReturn(List.of(port(1L, 23333), port(2L, 24444)));
 
@@ -92,14 +91,15 @@ class FlowRateServiceTest {
     @Test
     @DisplayName("普通用户只统计自己的转发，不返回最高用户")
     void normalUserScopedToSelf() {
-        when(tracker.currentRates(10)).thenReturn(List.of(
-                new RealtimeFlowTracker.ForwardRate(1L, 10, "user1", 100L, 20L)));
+        when(tracker.currentSnapshot(10)).thenReturn(rateSnapshot(List.of(
+                new RealtimeFlowTracker.ForwardRate(1L, 10, "user1", 100L, 20L))));
         when(forwardService.listByIds(anyList())).thenReturn(List.of(forward(1L, "我的转发")));
 
         FlowRateDto dto = flowRateService.getCurrentRate(10, false);
 
-        verify(tracker).currentRates(eq(10));
+        verify(tracker, times(1)).currentSnapshot(eq(10));
         assertEquals("self", dto.getScope());
+        assertEquals(1_700_000_000_000L, dto.getSampleTime().longValue());
         assertEquals(120L, dto.getTotalRate());
         assertEquals(1, dto.getActiveForwardCount());
         assertNull(dto.getTopUser());
@@ -128,8 +128,8 @@ class FlowRateServiceTest {
     @Test
     @DisplayName("转发已删除时最忙端口回退为转发ID")
     void topForwardDeleted() {
-        when(tracker.currentRates(null)).thenReturn(List.of(
-                new RealtimeFlowTracker.ForwardRate(99L, 10, "user1", 10L, 0L)));
+        when(tracker.currentSnapshot(null)).thenReturn(rateSnapshot(List.of(
+                new RealtimeFlowTracker.ForwardRate(99L, 10, "user1", 10L, 0L))));
 
         FlowRateDto dto = flowRateService.getCurrentRate(1, true);
 
@@ -145,7 +145,7 @@ class FlowRateServiceTest {
             // 速率随 i 递减，模拟 tracker 已按降序返回
             rates.add(new RealtimeFlowTracker.ForwardRate((long) i, 10, "user1", 1000L - i, 0L));
         }
-        when(tracker.currentRates(null)).thenReturn(rates);
+        when(tracker.currentSnapshot(null)).thenReturn(rateSnapshot(rates));
         List<Forward> forwards = new ArrayList<>();
         List<ForwardPort> ports = new ArrayList<>();
         for (int i = 1; i <= 15; i++) {
@@ -175,8 +175,8 @@ class FlowRateServiceTest {
     @Test
     @DisplayName("同一转发有多个端口时排行只展示第一个端口")
     void topForwardsUseFirstPort() {
-        when(tracker.currentRates(null)).thenReturn(List.of(
-                new RealtimeFlowTracker.ForwardRate(1L, 10, "user1", 100L, 20L)));
+        when(tracker.currentSnapshot(null)).thenReturn(rateSnapshot(List.of(
+                new RealtimeFlowTracker.ForwardRate(1L, 10, "user1", 100L, 20L))));
         when(forwardService.listByIds(anyList())).thenReturn(List.of(forward(1L, "多端口转发")));
         when(forwardPortService.list(any(Wrapper.class))).thenReturn(List.of(port(1L, 30001), port(1L, 30002)));
 
@@ -184,6 +184,21 @@ class FlowRateServiceTest {
 
         assertEquals(1, dto.getTopForwards().size());
         assertEquals(30001, dto.getTopForwards().get(0).getPort());
+    }
+
+    @Test
+    @DisplayName("未排序的实时快照仍返回正确的前十名顺序")
+    void topForwardsAreSelectedFromUnsortedSnapshot() {
+        when(tracker.currentSnapshot(null)).thenReturn(rateSnapshot(List.of(
+                new RealtimeFlowTracker.ForwardRate(1L, 10, "user1", 10L, 0L),
+                new RealtimeFlowTracker.ForwardRate(2L, 10, "user1", 30L, 0L),
+                new RealtimeFlowTracker.ForwardRate(3L, 10, "user1", 20L, 0L)
+        )));
+
+        FlowRateDto dto = flowRateService.getCurrentRate(1, true);
+
+        assertEquals(List.of(2L, 3L, 1L), dto.getTopForwards().stream()
+                .map(FlowRateTopDto::getForwardId).toList());
     }
 
     private Forward forward(Long id, String name) {
@@ -199,6 +214,11 @@ class FlowRateServiceTest {
         port.setForwardId(forwardId);
         port.setNodeId(1L);
         return port;
+    }
+
+    private RealtimeFlowTracker.RateSnapshot rateSnapshot(
+            List<RealtimeFlowTracker.ForwardRate> rates) {
+        return new RealtimeFlowTracker.RateSnapshot(rates, 1_700_000_000_000L);
     }
 
 }

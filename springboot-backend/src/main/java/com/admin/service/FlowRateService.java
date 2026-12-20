@@ -9,10 +9,12 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.PriorityQueue;
 import java.util.Set;
 
 /**
@@ -56,7 +58,9 @@ public class FlowRateService {
         if (!admin && userId == null) {
             throw new IllegalArgumentException("User ID is required");
         }
-        List<RealtimeFlowTracker.ForwardRate> rates = realtimeFlowTracker.currentRates(admin ? null : userId);
+        RealtimeFlowTracker.RateSnapshot snapshot =
+                realtimeFlowTracker.currentSnapshot(admin ? null : userId);
+        List<RealtimeFlowTracker.ForwardRate> rates = snapshot.getRates();
 
         long inRate = 0L;
         long outRate = 0L;
@@ -72,7 +76,7 @@ public class FlowRateService {
 
         FlowRateDto dto = new FlowRateDto();
         dto.setWindowSeconds(RealtimeFlowTracker.WINDOW_SECONDS);
-        dto.setSampleTime(admin ? realtimeFlowTracker.lastReportTime() : realtimeFlowTracker.lastReportTime(userId));
+        dto.setSampleTime(snapshot.getSampleTime());
         dto.setScope(admin ? "all" : "self");
         dto.setInRate(inRate);
         dto.setOutRate(outRate);
@@ -102,9 +106,7 @@ public class FlowRateService {
         if (rates.isEmpty()) {
             return new ArrayList<>();
         }
-        List<RealtimeFlowTracker.ForwardRate> limited = rates.size() > TOP_FORWARD_LIMIT
-                ? rates.subList(0, TOP_FORWARD_LIMIT)
-                : rates;
+        List<RealtimeFlowTracker.ForwardRate> limited = selectTopForwards(rates);
 
         List<Long> forwardIds = new ArrayList<>(limited.size());
         for (RealtimeFlowTracker.ForwardRate rate : limited) {
@@ -140,6 +142,26 @@ public class FlowRateService {
             topForwards.add(top);
         }
         return topForwards;
+    }
+
+    /**
+     * 只保留前十名，避免为实时接口完整排序所有活跃转发。
+     */
+    private List<RealtimeFlowTracker.ForwardRate> selectTopForwards(
+            List<RealtimeFlowTracker.ForwardRate> rates) {
+        PriorityQueue<RealtimeFlowTracker.ForwardRate> top = new PriorityQueue<>(TOP_FORWARD_LIMIT,
+                Comparator.comparingLong(RealtimeFlowTracker.ForwardRate::getTotalRate));
+        for (RealtimeFlowTracker.ForwardRate rate : rates) {
+            if (top.size() < TOP_FORWARD_LIMIT) {
+                top.add(rate);
+            } else if (rate.getTotalRate() > top.peek().getTotalRate()) {
+                top.poll();
+                top.add(rate);
+            }
+        }
+        List<RealtimeFlowTracker.ForwardRate> result = new ArrayList<>(top);
+        result.sort(Comparator.comparingLong(RealtimeFlowTracker.ForwardRate::getTotalRate).reversed());
+        return result;
     }
 
     /**

@@ -6,7 +6,9 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -76,11 +78,13 @@ public class RealtimeFlowTracker {
                 // previous owner's samples to the new owner during the retention window.
                 if (!Objects.equals(bucket.userId, userId)) {
                     bucket.samples.clear();
+                    bucket.lastReportTime = 0L;
                 }
                 bucket.userId = userId;
                 bucket.userName = userName;
+                bucket.lastReportTime = Math.max(bucket.lastReportTime, timestamp);
                 bucket.samples.addLast(new Sample(timestamp, safeInBytes, safeOutBytes));
-                trim(bucket, timestamp - RETENTION_MS);
+                trim(bucket, bucket.lastReportTime - RETENTION_MS);
                 return;
             }
         }
@@ -100,8 +104,22 @@ public class RealtimeFlowTracker {
      * 查询当前窗口内的速率（指定时间，便于测试）
      */
     List<ForwardRate> currentRates(Integer userId, long now) {
+        List<ForwardRate> rates = new ArrayList<>(currentSnapshot(userId, now).getRates());
+        rates.sort((a, b) -> Long.compare(b.getTotalRate(), a.getTotalRate()));
+        return rates;
+    }
+
+    /**
+     * 查询当前速率与最近上报时间，共用一次转发桶遍历。
+     */
+    public RateSnapshot currentSnapshot(Integer userId) {
+        return currentSnapshot(userId, System.currentTimeMillis());
+    }
+
+    RateSnapshot currentSnapshot(Integer userId, long now) {
         long windowStart = now - WINDOW_MS;
         List<ForwardRate> rates = new ArrayList<>();
+        long latestReportTime = 0L;
         for (Map.Entry<Long, Bucket> entry : buckets.entrySet()) {
             Bucket bucket = entry.getValue();
             long inBytes = 0L;
@@ -111,15 +129,16 @@ public class RealtimeFlowTracker {
             synchronized (bucket) {
                 bucketUserId = bucket.userId;
                 bucketUserName = bucket.userName;
+                if (userId != null && !userId.equals(bucketUserId)) {
+                    continue;
+                }
+                latestReportTime = Math.max(latestReportTime, bucket.lastReportTime);
                 for (Sample sample : bucket.samples) {
-                    if (sample.timestamp >= windowStart) {
+                    if (sample.timestamp >= windowStart && sample.timestamp <= now) {
                         inBytes = saturatingAdd(inBytes, sample.inBytes);
                         outBytes = saturatingAdd(outBytes, sample.outBytes);
                     }
                 }
-            }
-            if (userId != null && !userId.equals(bucketUserId)) {
-                continue;
             }
             long inRate = bytesToRate(inBytes);
             long outRate = bytesToRate(outBytes);
@@ -128,8 +147,8 @@ public class RealtimeFlowTracker {
             }
             rates.add(new ForwardRate(entry.getKey(), bucketUserId, bucketUserName, inRate, outRate));
         }
-        rates.sort((a, b) -> Long.compare(b.getTotalRate(), a.getTotalRate()));
-        return rates;
+        Long sampleTime = latestReportTime == 0L ? null : latestReportTime;
+        return new RateSnapshot(rates, sampleTime);
     }
 
     /**
@@ -144,7 +163,7 @@ public class RealtimeFlowTracker {
         for (Bucket bucket : buckets.values()) {
             synchronized (bucket) {
                 if ((userId == null || userId.equals(bucket.userId)) && !bucket.samples.isEmpty()) {
-                    latest = Math.max(latest, bucket.samples.peekLast().timestamp);
+                    latest = Math.max(latest, bucket.lastReportTime);
                 }
             }
         }
@@ -167,7 +186,7 @@ public class RealtimeFlowTracker {
         for (Map.Entry<Long, Bucket> entry : buckets.entrySet()) {
             Bucket bucket = entry.getValue();
             synchronized (bucket) {
-                if (bucket.samples.isEmpty() || bucket.samples.peekLast().timestamp < cutoff) {
+                if (bucket.samples.isEmpty() || bucket.lastReportTime < cutoff) {
                     buckets.remove(entry.getKey(), bucket);
                 }
             }
@@ -175,8 +194,11 @@ public class RealtimeFlowTracker {
     }
 
     private void trim(Bucket bucket, long cutoff) {
-        while (!bucket.samples.isEmpty() && bucket.samples.peekFirst().timestamp < cutoff) {
-            bucket.samples.removeFirst();
+        Iterator<Sample> samples = bucket.samples.iterator();
+        while (samples.hasNext()) {
+            if (samples.next().timestamp < cutoff) {
+                samples.remove();
+            }
         }
     }
 
@@ -250,6 +272,7 @@ public class RealtimeFlowTracker {
         private final Deque<Sample> samples = new ArrayDeque<>();
         private Integer userId;
         private String userName;
+        private long lastReportTime;
     }
 
     private static final class Sample {
@@ -261,6 +284,29 @@ public class RealtimeFlowTracker {
             this.timestamp = timestamp;
             this.inBytes = inBytes;
             this.outBytes = outBytes;
+        }
+    }
+
+    /**
+     * 速率查询结果与同一时刻读取的最近上报时间。
+     */
+    public static final class RateSnapshot {
+
+        private final List<ForwardRate> rates;
+
+        private final Long sampleTime;
+
+        public RateSnapshot(List<ForwardRate> rates, Long sampleTime) {
+            this.rates = Collections.unmodifiableList(rates);
+            this.sampleTime = sampleTime;
+        }
+
+        public List<ForwardRate> getRates() {
+            return rates;
+        }
+
+        public Long getSampleTime() {
+            return sampleTime;
         }
     }
 
