@@ -19,7 +19,7 @@ fi
 
 # 发布任务会用构建产物核对脚本内固定的 SHA-256；镜像站只负责传输。
 AGENT_REPO="liang0222/flux-panel"
-AGENT_RELEASE_TAG="2.0.7-beta-r16"
+AGENT_RELEASE_TAG="2.0.7-beta-r17"
 INSTALL_DIR="/etc/flux_agent"
 SERVICE_DIR="/etc/systemd/system"
 OPENRC_CONF_DIR="/etc/conf.d"
@@ -32,6 +32,7 @@ agent_prepare_dependencies() {
   if [[ -f /etc/alpine-release ]] && command -v apk >/dev/null; then
     if [[ $mode != uninstall ]]; then
       command -v curl >/dev/null || packages+=(curl)
+      command -v gzip >/dev/null || packages+=(gzip)
       [[ -s /etc/ssl/cert.pem || -s /etc/ssl/certs/ca-certificates.crt ]] || packages+=(ca-certificates)
       command -v flock >/dev/null || packages+=(flock)
     fi
@@ -53,6 +54,7 @@ agent_prepare_dependencies() {
   elif [[ $mode != uninstall ]]; then
     # Debian/Ubuntu 精简系统可能缺少下载、证书或安装互斥所需的依赖。
     command -v curl >/dev/null || packages+=(curl)
+    command -v gzip >/dev/null || packages+=(gzip)
     if [[ ! -s /etc/ssl/certs/ca-certificates.crt && ! -s /etc/ssl/cert.pem ]]; then
       packages+=(ca-certificates)
     fi
@@ -223,7 +225,7 @@ sha256_of() {
 }
 
 download_agent() {
-  local dest="$1" arch expected base source actual url host
+  local dest="$1" arch expected base source actual url host payload="$1.download"
   arch=$(get_architecture) || return 1
   case "$arch" in
     amd64) expected=84eaf0fe578874f375d9a65feba30becf72c5a4a1e81d0c3a1b9404d97b8061a ;;
@@ -237,21 +239,35 @@ download_agent() {
   source="${base%/}/${AGENT_RELEASE_TAG}/gost-$arch"
   local -a sources=("$source")
   if [[ $source == https://github.com/* ]]; then
+    local -a cdn_sources=(
+      "https://cdn.jsdelivr.net/gh/${AGENT_REPO}@agent-${AGENT_RELEASE_TAG}/gost-$arch.gz"
+      "https://fastly.jsdelivr.net/gh/${AGENT_REPO}@agent-${AGENT_RELEASE_TAG}/gost-$arch.gz"
+    )
+    sources+=("${cdn_sources[@]}")
     sources+=("https://ghproxy.net/$source" "https://ghfast.top/$source")
     if [[ ${FLUX_AGENT_DOWNLOAD:-} == mirror ]]; then
-      sources=("${sources[1]}" "${sources[2]}" "$source")
+      sources=("${cdn_sources[@]}" "https://ghproxy.net/$source" "https://ghfast.top/$source" "$source")
     fi
   fi
   for url in "${sources[@]}"; do
     host="${url#https://}"
     host="${host%%/*}"
-    rm -f -- "$dest" || return 1
+    rm -f -- "$dest" "$payload" || return 1
     echo "⬇️ 从 $host 下载节点二进制（$arch）…"
-    if curl -q --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 6 \
-        --speed-limit 16384 --speed-time 15 --max-time 300 \
-        -o "$dest" -- "$url" 2>/dev/null && [[ -s "$dest" ]]; then
+    if curl -q --proto '=https' --proto-redir '=https' -fL --progress-bar --connect-timeout 6 \
+        --speed-limit 1024 --speed-time 20 --max-time 300 \
+        -o "$payload" -- "$url" && [[ -s "$payload" ]]; then
+      if [[ $url == *.gz ]]; then
+        if ! gzip -dc -- "$payload" > "$dest"; then
+          echo "⚠️ $host 返回的压缩包无效，尝试下一个可用下载源。" >&2
+          continue
+        fi
+      else
+        mv -- "$payload" "$dest" || return 1
+      fi
       actual=$(sha256_of "$dest") || return 1
       if [[ $actual == "$expected" ]]; then
+        rm -f -- "$payload" || return 1
         echo "✅ 节点二进制 SHA-256 校验通过。"
         return 0
       fi
@@ -260,7 +276,7 @@ download_agent() {
       echo "⚠️ $host 下载失败或超时，尝试下一个可用下载源。" >&2
     fi
   done
-  rm -f -- "$dest"
+  rm -f -- "$dest" "$payload"
   echo "❌ 未取得通过摘要校验的节点二进制。" >&2
   return 1
 }

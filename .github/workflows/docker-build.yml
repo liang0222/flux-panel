@@ -386,10 +386,36 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: gost-linux-${{ github.sha }}
           path: agent-dist
+      - name: Publish compressed Agent files for jsDelivr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: bash deploy/publish-agent-cdn.sh "$VERSION" agent-dist
+      - name: Verify public CDN files against the built Agent binaries
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          for arch in amd64 arm64; do
+            ready=0
+            for host in cdn.jsdelivr.net fastly.jsdelivr.net; do
+              if curl -fL --connect-timeout 10 --max-time 180 --retry 2 \
+                  -o "$work/agent.gz" "https://$host/gh/$GITHUB_REPOSITORY@agent-$VERSION/gost-$arch.gz" &&
+                  gzip -dc "$work/agent.gz" > "$work/agent" && cmp "$work/agent" "agent-dist/gost-$arch"; then
+                ready=1
+                break
+              fi
+            done
+            [[ $ready == 1 ]] || { echo "No verified CDN asset for $arch" >&2; exit 1; }
+          done
       - name: Create prerelease and confirm the published asset digests
         shell: bash
         env:

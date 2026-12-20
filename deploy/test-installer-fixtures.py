@@ -12,6 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 DOCKER = shutil.which('docker')
 FIXTURE_CLI = r'''#!/usr/bin/env python3
+import gzip
 import json
 import os
 from pathlib import Path
@@ -82,7 +83,7 @@ if command == 'curl':
         if state.get('curl_failure'):
             sys.exit(22)
         url = args[-1]
-        if url.endswith(('/gost-amd64', '/gost-arm64')):
+        if url.endswith(('/gost-amd64', '/gost-arm64', '/gost-amd64.gz', '/gost-arm64.gz')):
             host = url.split('/')[2]
             record('agent-source:' + host)
             if host in state.get('agent_failed_hosts', []):
@@ -95,6 +96,10 @@ if command == 'curl':
             data = b'bad bytes' if state.get('bad_compose_digest') else Path(__file__).read_bytes()
         else:
             data = ('bad bytes' if bad_digest else 'new binary').encode()
+        if url.endswith('.gz'):
+            data = gzip.compress(data)
+            if host in state.get('agent_invalid_gzip_hosts', []):
+                data = data[:-2]
         Path(destination).write_bytes(data)
     record('curl')
     sys.exit(0)
@@ -621,22 +626,52 @@ class Installers(unittest.TestCase):
         self.agent('1\n[::1]:6365\nfixture-agent-secret-123\n')
         sources = [event.split(':', 1)[1] for event in self.events()
                    if event.startswith('agent-source:')]
-        self.assertEqual(sources, ['github.com', 'ghproxy.net'])
+        self.assertEqual(sources, ['github.com', 'cdn.jsdelivr.net'])
         self.assertEqual((self.base / 'agent/flux_agent').read_text(), 'new binary')
 
     def test_agent_can_prefer_domestic_release_mirrors(self):
-        self.set_state(agent_failed_hosts=['ghproxy.net'])
         self.agent('1\n[::1]:6365\nfixture-agent-secret-123\n', FLUX_AGENT_DOWNLOAD='mirror')
         sources = [event.split(':', 1)[1] for event in self.events()
                    if event.startswith('agent-source:')]
-        self.assertEqual(sources, ['ghproxy.net', 'ghfast.top'])
+        self.assertEqual(sources, ['cdn.jsdelivr.net'])
+        self.assertEqual((self.base / 'agent/flux_agent').read_text(), 'new binary')
+
+    def test_agent_cdn_failure_falls_back_to_release_proxies(self):
+        self.set_state(agent_failed_hosts=['cdn.jsdelivr.net', 'fastly.jsdelivr.net', 'ghproxy.net'])
+        self.agent('1\n[::1]:6365\nfixture-agent-secret-123\n', FLUX_AGENT_DOWNLOAD='mirror')
+        sources = [event.split(':', 1)[1] for event in self.events()
+                   if event.startswith('agent-source:')]
+        self.assertEqual(sources, ['cdn.jsdelivr.net', 'fastly.jsdelivr.net', 'ghproxy.net', 'ghfast.top'])
+
+    def test_agent_rejects_truncated_cdn_gzip_and_tries_the_next_source(self):
+        self.set_state(agent_invalid_gzip_hosts=['cdn.jsdelivr.net'])
+        self.agent('1\n[::1]:6365\nfixture-agent-secret-123\n', FLUX_AGENT_DOWNLOAD='mirror')
+        sources = [event.split(':', 1)[1] for event in self.events()
+                   if event.startswith('agent-source:')]
+        self.assertEqual(sources, ['cdn.jsdelivr.net', 'fastly.jsdelivr.net'])
+        self.assertEqual((self.base / 'agent/flux_agent').read_text(), 'new binary')
+
+    def test_agent_valid_gzip_with_wrong_binary_digest_is_rejected(self):
+        self.set_state(agent_bad_digest_hosts=['cdn.jsdelivr.net'])
+        self.agent('1\n[::1]:6365\nfixture-agent-secret-123\n', FLUX_AGENT_DOWNLOAD='mirror')
+        sources = [event.split(':', 1)[1] for event in self.events()
+                   if event.startswith('agent-source:')]
+        self.assertEqual(sources, ['cdn.jsdelivr.net', 'fastly.jsdelivr.net'])
+        self.assertEqual((self.base / 'agent/flux_agent').read_text(), 'new binary')
+
+    def test_agent_custom_release_base_does_not_use_public_cdn(self):
+        self.agent('1\n[::1]:6365\nfixture-agent-secret-123\n',
+                   FLUX_AGENT_RELEASE_BASE='https://downloads.example.test')
+        sources = [event.split(':', 1)[1] for event in self.events()
+                   if event.startswith('agent-source:')]
+        self.assertEqual(sources, ['downloads.example.test'])
 
     def test_agent_skips_release_mirror_digest_mismatch(self):
         self.set_state(agent_bad_digest_hosts=['github.com'])
         self.agent('1\n[::1]:6365\nfixture-agent-secret-123\n')
         sources = [event.split(':', 1)[1] for event in self.events()
                    if event.startswith('agent-source:')]
-        self.assertEqual(sources, ['github.com', 'ghproxy.net'])
+        self.assertEqual(sources, ['github.com', 'cdn.jsdelivr.net'])
         self.assertEqual((self.base / 'agent/flux_agent').read_text(), 'new binary')
 
     def test_agent_uses_registered_local_panel_when_configured_address_is_unreachable(self):
