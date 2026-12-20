@@ -218,7 +218,7 @@ class FlowRateServiceTest {
 
     private RealtimeFlowTracker.RateSnapshot rateSnapshot(
             List<RealtimeFlowTracker.ForwardRate> rates) {
-        return new RealtimeFlowTracker.RateSnapshot(rates, 1_700_000_000_000L);
+        return RealtimeFlowTracker.RateSnapshot.of(rates, 1_700_000_000_000L);
     }
 
 }

@@ -323,6 +323,10 @@ public class RealtimeFlowTracker {
             this.sampleTime = sampleTime;
         }
 
+        public static RateSnapshot of(List<ForwardRate> rates, Long sampleTime) {
+            return new RateSnapshot(List.copyOf(rates), sampleTime);
+        }
+
         public List<ForwardRate> getRates() {
             return rates;
         }
