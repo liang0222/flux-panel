@@ -137,11 +137,13 @@ public class RealtimeFlowTracker {
                 if (userId != null && !userId.equals(bucketUserId)) {
                     continue;
                 }
-                latestReportTime = Math.max(latestReportTime, bucket.lastReportTime);
                 for (Sample sample : bucket.samples) {
                     if (sample.timestamp >= windowStart && sample.timestamp <= now) {
                         inBytes = saturatingAdd(inBytes, sample.inBytes);
                         outBytes = saturatingAdd(outBytes, sample.outBytes);
+                    }
+                    if (sample.timestamp <= now) {
+                        latestReportTime = Math.max(latestReportTime, sample.timestamp);
                     }
                 }
             }
@@ -164,11 +166,16 @@ public class RealtimeFlowTracker {
     }
 
     public Long lastReportTime(Integer userId) {
+        long now = System.currentTimeMillis();
         long latest = 0L;
         for (Bucket bucket : buckets.values()) {
             synchronized (bucket) {
-                if ((userId == null || userId.equals(bucket.userId)) && !bucket.samples.isEmpty()) {
-                    latest = Math.max(latest, bucket.lastReportTime);
+                if (userId == null || userId.equals(bucket.userId)) {
+                    for (Sample sample : bucket.samples) {
+                        if (sample.timestamp <= now) {
+                            latest = Math.max(latest, sample.timestamp);
+                        }
+                    }
                 }
             }
         }

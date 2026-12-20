@@ -143,6 +143,7 @@ class RealtimeFlowTrackerTest {
         tracker.record(1L, 10, "user1", 1_000L, 0L, 20_000L);
 
         assertTrue(tracker.currentRates(null, 10_000L).isEmpty());
+        assertNull(tracker.currentSnapshot(null, 10_000L).getSampleTime());
     }
 
     @Test
