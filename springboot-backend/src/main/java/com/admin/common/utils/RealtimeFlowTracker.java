@@ -318,7 +318,7 @@ public class RealtimeFlowTracker {
 
         private final Long sampleTime;
 
-        public RateSnapshot(List<ForwardRate> rates, Long sampleTime) {
+        private RateSnapshot(List<ForwardRate> rates, Long sampleTime) {
             this.rates = Collections.unmodifiableList(rates);
             this.sampleTime = sampleTime;
         }
