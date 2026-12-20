@@ -29,6 +29,9 @@ func listActiveServices() []activeServiceInfo {
 		if serviceConfig == nil || serviceConfig.Name == "" || serviceConfig.Addr == "" {
 			continue
 		}
+		if serviceConfig.Metadata != nil && serviceConfig.Metadata["paused"] == true {
+			continue
+		}
 		activeServices = append(activeServices, activeServiceInfo{
 			Name: serviceConfig.Name,
 			Addr: serviceConfig.Addr,
