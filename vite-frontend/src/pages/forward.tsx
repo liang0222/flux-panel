@@ -1810,27 +1810,6 @@ export default function ForwardPage() {
             </ModalHeader>
             <ModalBody className="pb-6">
               <div className="space-y-4">
-                {importLoading && importProgress && (
-                  <div className="space-y-2" aria-live="polite">
-                    <div className="flex items-center justify-between text-sm text-default-500">
-                      <span>正在导入转发数据</span>
-                      <span>{importProgress.completed} / {importProgress.total}</span>
-                    </div>
-                    <div
-                      role="progressbar"
-                      aria-valuemin={0}
-                      aria-valuemax={importProgress.total}
-                      aria-valuenow={importProgress.completed}
-                      className="h-2 overflow-hidden rounded-full bg-default-200"
-                    >
-                      <div
-                        className="h-full rounded-full bg-warning transition-[width] duration-200"
-                        style={{ width: ((importProgress.completed / importProgress.total) * 100) + '%' }}
-                      />
-                    </div>
-                  </div>
-                )}
-
                 {/* 隧道选择 */}
                 <div>
                   <Select
@@ -1843,7 +1822,6 @@ export default function ForwardPage() {
                     }}
                     variant="bordered"
                     isRequired
-                    isDisabled={importLoading}
                   >
                     {tunnels.map((tunnel) => (
                       <SelectItem key={tunnel.id.toString()} textValue={tunnel.name}>
@@ -1958,6 +1936,27 @@ export default function ForwardPage() {
             </ModalHeader>
             <ModalBody className="pb-6">
               <div className="space-y-4">
+                {importLoading && importProgress && (
+                  <div className="space-y-2" aria-live="polite">
+                    <div className="flex items-center justify-between text-sm text-default-500">
+                      <span>正在导入转发数据</span>
+                      <span>{importProgress.completed} / {importProgress.total}</span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={importProgress.total}
+                      aria-valuenow={importProgress.completed}
+                      className="h-2 overflow-hidden rounded-full bg-default-200"
+                    >
+                      <div
+                        className="h-full rounded-full bg-warning transition-[width] duration-200"
+                        style={{ width: ((importProgress.completed / importProgress.total) * 100) + '%' }}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {/* 隧道选择 */}
                 <div>
                   <Select
@@ -1970,6 +1969,7 @@ export default function ForwardPage() {
                     }}
                     variant="bordered"
                     isRequired
+                    isDisabled={importLoading}
                   >
                     {tunnels.map((tunnel) => (
                       <SelectItem key={tunnel.id.toString()} textValue={tunnel.name}>
