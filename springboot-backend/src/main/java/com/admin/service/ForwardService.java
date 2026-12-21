@@ -5,6 +5,7 @@ import com.admin.common.dto.ForwardUpdateDto;
 import com.admin.common.lang.R;
 import com.admin.entity.Forward;
 import com.baomidou.mybatisplus.spring.service.IService;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -23,6 +24,13 @@ public interface ForwardService extends IService<Forward> {
      * @return 结果
      */
     R createForward(ForwardDto forwardDto);
+
+    /**
+     * 批量创建端口转发，共享权限、配额和端口占用查询，并按入口节点批量下发服务。
+     * @param forwardDtos 转发数据
+     * @return 每条转发的创建结果
+     */
+    R createForwardsBatch(List<ForwardDto> forwardDtos);
 
     /**
      * 获取端口转发列表

@@ -51,6 +51,19 @@ export const userTunnel = () => Network.post("/tunnel/user/tunnel");
 
 // 转发CRUD操作 - 全部使用POST请求
 export const createForward = (data: any) => Network.post("/forward/create", data);
+export interface BatchForwardCreateResult {
+  index: number;
+  success: boolean;
+  message: string;
+  forwardName?: string;
+}
+export const createForwardsBatch = (forwards: Array<{
+  name: string;
+  tunnelId: number;
+  inPort: number | null;
+  remoteAddr: string;
+  strategy: string;
+}>) => Network.post<BatchForwardCreateResult[]>("/forward/batch-create", { forwards });
 export const getForwardList = () => Network.post("/forward/list");
 export const updateForward = (data: any) => Network.post("/forward/update", data);
 export const deleteForward = (id: number) => Network.post("/forward/delete", { id });

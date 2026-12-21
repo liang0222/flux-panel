@@ -51,6 +51,22 @@ func createServices(req createServicesRequest) error {
 		config  config.ServiceConfig
 		service service.Service
 	}
+	// ParseService opens listeners. Close every parsed listener on any failure,
+	// including those which have not reached the registry yet.
+	committed := false
+	var registeredServices []string
+	defer func() {
+		if committed {
+			return
+		}
+		for _, name := range registeredServices {
+			registry.ServiceRegistry().Unregister(name)
+		}
+		for _, parsed := range parsedServices {
+			parsed.service.Close()
+		}
+	}()
+	seenNames := make(map[string]bool, len(req.Data))
 
 	for _, serviceConfig := range req.Data {
 		name := strings.TrimSpace(serviceConfig.Name)
@@ -59,9 +75,10 @@ func createServices(req createServicesRequest) error {
 		}
 		serviceConfig.Name = name
 
-		if registry.ServiceRegistry().IsRegistered(name) {
+		if seenNames[name] || registry.ServiceRegistry().IsRegistered(name) {
 			return errors.New("service " + name + " already exists")
 		}
+		seenNames[name] = true
 
 		svc, err := parser.ParseService(&serviceConfig)
 		if err != nil {
@@ -75,20 +92,14 @@ func createServices(req createServicesRequest) error {
 	}
 
 	// 第二阶段：注册所有服务
-	var registeredServices []string
 	for _, ps := range parsedServices {
 		if err := registry.ServiceRegistry().Register(ps.config.Name, ps.service); err != nil {
-			// 如果注册失败，回滚已注册的服务
-			for _, regName := range registeredServices {
-				if svc := registry.ServiceRegistry().Get(regName); svc != nil {
-					registry.ServiceRegistry().Unregister(regName)
-					svc.Close()
-				}
-			}
+			// Deferred cleanup also closes parsed services not yet registered.
 			return errors.New("service " + ps.config.Name + " already exists")
 		}
 		registeredServices = append(registeredServices, ps.config.Name)
 	}
+	committed = true
 
 	// 第三阶段：启动所有服务
 	for _, ps := range parsedServices {

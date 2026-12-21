@@ -18,9 +18,15 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import jakarta.annotation.Resource;
 import java.util.*;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 
 /**
@@ -36,6 +42,7 @@ import java.util.stream.Collectors;
 public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> implements ForwardService {
 
     private static final long BYTES_TO_GB = 1024L * 1024L * 1024L;
+    private static final int MAX_PARALLEL_NODE_COMMANDS = 32;
 
     @Resource
     @Lazy
@@ -55,6 +62,9 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
 
     @Resource
     ForwardPortService forwardPortService;
+
+    @Resource
+    private PlatformTransactionManager transactionManager;
 
     @Override
     public R getAllForwards() {
@@ -183,7 +193,7 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
     }
 
     @Override
-    public R createForward(ForwardDto forwardDto) {
+    public synchronized R createForward(ForwardDto forwardDto) {
         UserInfo currentUser = getCurrentUserInfo();
 
         Tunnel tunnel = validateTunnel(forwardDto.getTunnelId());
@@ -247,6 +257,331 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
 
         }
         return R.ok();
+    }
+
+    @Override
+    public synchronized R createForwardsBatch(List<ForwardDto> forwardDtos) {
+        if (forwardDtos == null || forwardDtos.isEmpty()) {
+            return R.err("没有可导入的转发数据");
+        }
+        if (forwardDtos.size() > 20) {
+            return R.err("每批最多导入20条转发，请分批提交");
+        }
+
+        List<ForwardBatchCreateResultDto> results = new ArrayList<>(forwardDtos.size());
+        for (int i = 0; i < forwardDtos.size(); i++) {
+            results.add(new ForwardBatchCreateResultDto(i));
+        }
+
+        Integer tunnelId = null;
+        for (ForwardDto item : forwardDtos) {
+            if (item != null && item.getTunnelId() != null) {
+                tunnelId = item.getTunnelId();
+                break;
+            }
+        }
+        if (tunnelId == null) {
+            return R.err("隧道ID不能为空");
+        }
+
+        UserInfo currentUser = getCurrentUserInfo();
+        Tunnel tunnel = validateTunnel(tunnelId);
+        if (tunnel == null) {
+            return R.err("隧道不存在");
+        }
+        if (tunnel.getStatus() != 1) {
+            return R.err("隧道已禁用，无法创建转发");
+        }
+
+        UserTunnel userTunnel = null;
+        Integer limiter = null;
+        long userQuota = Long.MAX_VALUE;
+        long tunnelQuota = Long.MAX_VALUE;
+        if (currentUser.getRoleId() != 0) {
+            User user = userService.getById(currentUser.getUserId());
+            if (user == null) {
+                return R.err("用户不存在");
+            }
+            if (!Objects.equals(user.getStatus(), 1)) {
+                return R.err("用户已被禁用");
+            }
+            if (user.getExpTime() != null && user.getExpTime() <= System.currentTimeMillis()) {
+                return R.err("当前账号已到期");
+            }
+            userTunnel = getUserTunnel(currentUser.getUserId(), tunnelId);
+            if (userTunnel == null) {
+                return R.err("你没有该隧道权限");
+            }
+            if (userTunnel.getStatus() != 1) {
+                return R.err("隧道被禁用");
+            }
+            if (userTunnel.getExpTime() != null && userTunnel.getExpTime() <= System.currentTimeMillis()) {
+                return R.err("该隧道权限已到期");
+            }
+            if (user.getFlow() <= 0) {
+                return R.err("用户总流量已用完");
+            }
+            if (userTunnel.getFlow() <= 0) {
+                return R.err("该隧道流量已用完");
+            }
+
+            limiter = userTunnel.getSpeedId();
+            userQuota = (long) user.getNum() - this.count(new QueryWrapper<Forward>()
+                    .eq("user_id", currentUser.getUserId()));
+            tunnelQuota = (long) userTunnel.getNum() - this.count(new QueryWrapper<Forward>()
+                    .eq("user_id", currentUser.getUserId())
+                    .eq("tunnel_id", tunnelId));
+        }
+
+        List<ChainTunnel> ingressTunnels = chainTunnelService.list(new QueryWrapper<ChainTunnel>()
+                .eq("tunnel_id", tunnelId)
+                .eq("chain_type", 1));
+        if (ingressTunnels.isEmpty()) {
+            return R.err("该隧道没有入口节点，无法分配端口");
+        }
+
+        List<Long> nodeIds = ingressTunnels.stream()
+                .map(ChainTunnel::getNodeId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (nodeIds.isEmpty()) {
+            return R.err("该隧道没有入口节点，无法分配端口");
+        }
+        Map<Long, Node> nodesById = nodeService.listByIds(nodeIds).stream()
+                .collect(Collectors.toMap(Node::getId, node -> node, (first, ignored) -> first));
+        if (nodesById.size() != nodeIds.size()) {
+            return R.err("部分节点不存在");
+        }
+
+        Map<Long, LinkedHashSet<Integer>> availablePortsByNode;
+        Set<Long> atomicBatchNodes = new HashSet<>();
+        try {
+            availablePortsByNode = loadBatchAvailablePorts(nodeIds, nodesById, atomicBatchNodes);
+        } catch (RuntimeException e) {
+            log.warn("批量导入读取入口节点端口失败", e);
+            return R.err(e.getMessage() == null ? "读取入口节点端口失败" : e.getMessage());
+        }
+
+        List<BatchForwardPlan> plans = new ArrayList<>();
+        long acceptedCount = 0;
+        for (int i = 0; i < forwardDtos.size(); i++) {
+            ForwardDto input = forwardDtos.get(i);
+            ForwardBatchCreateResultDto result = results.get(i);
+            if (input == null || !Objects.equals(input.getTunnelId(), tunnelId)) {
+                result.setMessage("批量数据的隧道不一致");
+                continue;
+            }
+            if (input.getName() == null || input.getName().trim().isEmpty()
+                    || input.getRemoteAddr() == null || input.getRemoteAddr().trim().isEmpty()) {
+                result.setMessage("目标地址和转发名称不能为空");
+                continue;
+            }
+            if (input.getInPort() != null && (input.getInPort() < 1 || input.getInPort() > 65535)) {
+                result.setMessage("入口端口格式错误，应为1-65535之间的数字");
+                continue;
+            }
+            if (acceptedCount >= userQuota) {
+                result.setMessage("用户总转发数量已达上限");
+                continue;
+            }
+            if (acceptedCount >= tunnelQuota) {
+                result.setMessage("该隧道转发数量已达上限");
+                continue;
+            }
+
+            PortAllocation allocation = allocateBatchPorts(availablePortsByNode, nodeIds, input.getInPort());
+            if (allocation.error != null) {
+                result.setMessage(allocation.error);
+                continue;
+            }
+
+            Forward forward = new Forward();
+            BeanUtils.copyProperties(input, forward);
+            forward.setName(input.getName().trim());
+            forward.setRemoteAddr(input.getRemoteAddr().trim());
+            forward.setStrategy(input.getStrategy() == null ? "fifo" : input.getStrategy());
+            // Reserve ports durably before node communication. Uncertain failures
+            // retain a paused record so a retry cannot silently reuse its ports.
+            forward.setStatus(0);
+            forward.setUserId(currentUser.getUserId());
+            forward.setUserName(currentUser.getUserName());
+            forward.setCreatedTime(System.currentTimeMillis());
+            forward.setUpdatedTime(System.currentTimeMillis());
+            plans.add(new BatchForwardPlan(i, forward, allocation.ports));
+            acceptedCount++;
+        }
+
+        if (plans.isEmpty()) {
+            return R.ok(results);
+        }
+
+        try {
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                List<ForwardPort> portsToSave = new ArrayList<>();
+                for (BatchForwardPlan plan : plans) {
+                    // SQLite generated keys are assigned per insert within one
+                    // transaction, avoiding a disk commit for every row.
+                    if (!this.save(plan.forward) || plan.forward.getId() == null) {
+                        throw new IllegalStateException("保存转发记录失败");
+                    }
+                    for (Map.Entry<Long, Integer> port : plan.portsByNode.entrySet()) {
+                        ForwardPort forwardPort = new ForwardPort();
+                        forwardPort.setForwardId(plan.forward.getId());
+                        forwardPort.setNodeId(port.getKey());
+                        forwardPort.setPort(port.getValue());
+                        portsToSave.add(forwardPort);
+                        plan.forwardPortsByNode.put(port.getKey(), forwardPort);
+                    }
+                }
+                if (!forwardPortService.saveBatch(portsToSave)) {
+                    throw new IllegalStateException("保存入口端口失败");
+                }
+            });
+        } catch (RuntimeException e) {
+            log.error("批量导入保存记录失败", e);
+            markBatchPlansFailed(plans, results, "保存转发记录失败，本批未下发节点");
+            return R.ok(results);
+        }
+
+        // Older agents can leak parsed listeners on a failed multi-service
+        // command. Keep their per-forward path until they advertise atomic
+        // batch creation, while still parallelizing node requests.
+        if (!atomicBatchNodes.containsAll(nodeIds)) {
+            retryBatchPlansIndividually(plans, results, nodeIds, nodesById, tunnel, userTunnel, limiter);
+            return R.ok(results);
+        }
+
+        Map<Long, List<BatchForwardPlan>> attemptedByNode = new LinkedHashMap<>();
+        for (Long nodeId : nodeIds) {
+            List<BatchForwardPlan> nodePlans = plans.stream()
+                    .filter(plan -> plan.portsByNode.containsKey(nodeId))
+                    .toList();
+            if (nodePlans.isEmpty()) {
+                continue;
+            }
+            attemptedByNode.put(nodeId, nodePlans);
+        }
+
+        Map<Long, NodeBatchResult> nodeResults;
+        try {
+            nodeResults = addBatchServicesByNode(attemptedByNode, nodesById, tunnel, userTunnel, limiter);
+        } catch (RuntimeException e) {
+            boolean cleaned = rollbackBatchServices(attemptedByNode, userTunnel);
+            finishFailedBatch(plans, results, cleaned, "节点下发异常: " + safeErrorMessage(e));
+            return R.ok(results);
+        }
+
+        NodeBatchResult failedNode = nodeResults.values().stream()
+                .filter(result -> !isSuccessfulNodeCommand(result.response()))
+                .findFirst()
+                .orElse(null);
+        if (failedNode != null) {
+            String failureMessage = failedNode.error() != null
+                    ? failedNode.error()
+                    : failedNode.response() == null || failedNode.response().getMsg() == null
+                            ? "节点无响应"
+                            : failedNode.response().getMsg();
+            boolean cleaned = rollbackBatchServices(attemptedByNode, userTunnel);
+            if (cleaned && failedNode.response() != null && Objects.equals(failedNode.response().getCode(), 1)) {
+                retryBatchPlansIndividually(plans, results, nodeIds, nodesById, tunnel, userTunnel, limiter);
+            } else {
+                finishFailedBatch(plans, results, cleaned, failureMessage);
+            }
+            return R.ok(results);
+        }
+
+        if (!activateBatchPlans(plans)) {
+            boolean cleaned = rollbackBatchServices(attemptedByNode, userTunnel);
+            finishFailedBatch(plans, results, cleaned, "节点已响应，但保存启用状态失败");
+            return R.ok(results);
+        }
+        markBatchPlansSuccessful(plans, results);
+        return R.ok(results);
+    }
+
+    private Map<Long, NodeBatchResult> addBatchServicesByNode(
+            Map<Long, List<BatchForwardPlan>> plansByNode,
+            Map<Long, Node> nodesById,
+            Tunnel tunnel,
+            UserTunnel userTunnel,
+            Integer limiter) {
+        List<Map.Entry<Long, List<BatchForwardPlan>>> entries = new ArrayList<>(plansByNode.entrySet());
+        Map<Long, NodeBatchResult> resultsByNode = new LinkedHashMap<>();
+        int poolSize = Math.min(MAX_PARALLEL_NODE_COMMANDS, entries.size());
+
+        try (ExecutorService executor = Executors.newFixedThreadPool(Math.max(1, poolSize))) {
+            List<Future<NodeBatchResult>> futures = new ArrayList<>(entries.size());
+            for (Map.Entry<Long, List<BatchForwardPlan>> entry : entries) {
+                Long nodeId = entry.getKey();
+                List<BatchForwardPlan> nodePlans = entry.getValue();
+                futures.add(executor.submit(() -> {
+                    List<Forward> forwards = nodePlans.stream().map(plan -> plan.forward).toList();
+                    Map<Long, ForwardPort> forwardPorts = nodePlans.stream()
+                            .collect(Collectors.toMap(
+                                    plan -> plan.forward.getId(),
+                                    plan -> plan.forwardPortsByNode.get(nodeId)));
+                    try {
+                        GostDto response = GostUtil.AddAndUpdateServices(
+                                limiter, nodesById.get(nodeId), forwards, forwardPorts, tunnel, userTunnel, "AddService");
+                        return new NodeBatchResult(nodeId, response, null);
+                    } catch (RuntimeException e) {
+                        return new NodeBatchResult(nodeId, null, safeErrorMessage(e));
+                    }
+                }));
+            }
+
+            for (Future<NodeBatchResult> future : futures) {
+                NodeBatchResult result = future.get();
+                resultsByNode.put(result.nodeId(), result);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("等待节点批量创建被中断", e);
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("节点批量创建任务失败", e.getCause());
+        }
+        return resultsByNode;
+    }
+
+    private boolean isSuccessfulNodeCommand(GostDto response) {
+        return response != null && Objects.equals(response.getMsg(), "OK");
+    }
+
+    private boolean activateBatchPlans(List<BatchForwardPlan> plans) {
+        if (plans.isEmpty()) {
+            return true;
+        }
+        try {
+            Boolean updated = new TransactionTemplate(transactionManager).execute(status -> {
+                long updatedTime = System.currentTimeMillis();
+                List<Forward> forwards = new ArrayList<>(plans.size());
+                for (BatchForwardPlan plan : plans) {
+                    plan.forward.setStatus(1);
+                    plan.forward.setUpdatedTime(updatedTime);
+                    forwards.add(plan.forward);
+                }
+                boolean updatedAll = this.updateBatchById(forwards);
+                if (!updatedAll) {
+                    status.setRollbackOnly();
+                }
+                return updatedAll;
+            });
+            return Boolean.TRUE.equals(updated);
+        } catch (RuntimeException e) {
+            log.error("批量导入更新转发状态失败", e);
+            return false;
+        }
+    }
+
+    private void markBatchPlansSuccessful(
+            List<BatchForwardPlan> plans, List<ForwardBatchCreateResultDto> results) {
+        for (BatchForwardPlan plan : plans) {
+            ForwardBatchCreateResultDto result = results.get(plan.index);
+            result.setSuccess(true);
+            result.setMessage("创建成功");
+            result.setForwardName(plan.forward.getName());
+        }
     }
 
     @Override
@@ -894,6 +1229,316 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         return forwardId + "_" + userId + "_" + userTunnelId;
     }
 
+    private Map<Long, LinkedHashSet<Integer>> loadBatchAvailablePorts(
+            List<Long> nodeIds, Map<Long, Node> nodesById, Set<Long> atomicBatchNodes) {
+        Map<Long, Set<Integer>> usedPortsByNode = new HashMap<>();
+        for (Long nodeId : nodeIds) {
+            usedPortsByNode.put(nodeId, new HashSet<>());
+        }
+
+        List<ChainTunnel> usedChainPorts = chainTunnelService.list(
+                new QueryWrapper<ChainTunnel>().in("node_id", nodeIds));
+        for (ChainTunnel chainTunnel : usedChainPorts) {
+            if (chainTunnel.getPort() != null) {
+                usedPortsByNode.get(chainTunnel.getNodeId()).add(chainTunnel.getPort());
+            }
+        }
+
+        List<ForwardPort> usedForwardPorts = forwardPortService.list(
+                new QueryWrapper<ForwardPort>().in("node_id", nodeIds));
+        for (ForwardPort forwardPort : usedForwardPorts) {
+            if (forwardPort.getPort() != null) {
+                usedPortsByNode.get(forwardPort.getNodeId()).add(forwardPort.getPort());
+            }
+        }
+
+        List<Long> onlineNodeIds = nodeIds.stream()
+                .filter(nodeId -> Objects.equals(nodesById.get(nodeId).getStatus(), 1))
+                .toList();
+        Map<Long, GostUtil.ActiveServiceSnapshot> activeServicesByNode = new HashMap<>();
+        if (!onlineNodeIds.isEmpty()) {
+            int poolSize = Math.min(MAX_PARALLEL_NODE_COMMANDS, onlineNodeIds.size());
+            try (ExecutorService executor = Executors.newFixedThreadPool(poolSize)) {
+                Map<Long, Future<GostUtil.ActiveServiceSnapshot>> futures = new LinkedHashMap<>();
+                for (Long nodeId : onlineNodeIds) {
+                    futures.put(nodeId, executor.submit(() -> GostUtil.getActiveServiceSnapshot(nodeId, null)));
+                }
+                for (Map.Entry<Long, Future<GostUtil.ActiveServiceSnapshot>> entry : futures.entrySet()) {
+                    GostUtil.ActiveServiceSnapshot snapshot = entry.getValue().get();
+                    activeServicesByNode.put(entry.getKey(), snapshot);
+                    if (snapshot.atomicBatchCreate()) {
+                        atomicBatchNodes.add(entry.getKey());
+                    }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("读取节点监听端口被中断", e);
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause() == null ? e : e.getCause();
+                throw new IllegalStateException(safeErrorMessage(cause), cause);
+            }
+        }
+
+        Map<Long, LinkedHashSet<Integer>> availablePortsByNode = new LinkedHashMap<>();
+        for (Long nodeId : nodeIds) {
+            Node node = nodesById.get(nodeId);
+            Set<Integer> usedPorts = usedPortsByNode.get(nodeId);
+            GostUtil.ActiveServiceSnapshot snapshot = activeServicesByNode.get(nodeId);
+            if (snapshot != null) {
+                usedPorts.addAll(snapshot.ports());
+            }
+            LinkedHashSet<Integer> availablePorts = new LinkedHashSet<>(TunnelServiceImpl.parsePorts(node.getPort()));
+            availablePorts.removeAll(usedPorts);
+            availablePortsByNode.put(nodeId, availablePorts);
+        }
+        return availablePortsByNode;
+    }
+
+    private PortAllocation allocateBatchPorts(
+            Map<Long, LinkedHashSet<Integer>> availablePortsByNode, List<Long> nodeIds, Integer requestedPort) {
+        Map<Long, Integer> allocatedPorts = new LinkedHashMap<>();
+        if (requestedPort != null) {
+            for (Long nodeId : nodeIds) {
+                if (!availablePortsByNode.get(nodeId).contains(requestedPort)) {
+                    return PortAllocation.failed("指定端口 " + requestedPort + " 不可用（并非所有节点都有此端口）");
+                }
+            }
+            for (Long nodeId : nodeIds) {
+                allocatedPorts.put(nodeId, requestedPort);
+            }
+        } else {
+            for (Long nodeId : nodeIds) {
+                if (availablePortsByNode.get(nodeId).isEmpty()) {
+                    return PortAllocation.failed("暂无可用端口");
+                }
+            }
+
+            Set<Integer> commonPorts = new HashSet<>(availablePortsByNode.get(nodeIds.getFirst()));
+            for (int i = 1; i < nodeIds.size(); i++) {
+                commonPorts.retainAll(availablePortsByNode.get(nodeIds.get(i)));
+            }
+            if (!commonPorts.isEmpty()) {
+                Integer port = commonPorts.stream().min(Integer::compareTo).orElseThrow();
+                for (Long nodeId : nodeIds) {
+                    allocatedPorts.put(nodeId, port);
+                }
+            } else {
+                for (Long nodeId : nodeIds) {
+                    allocatedPorts.put(nodeId, availablePortsByNode.get(nodeId).iterator().next());
+                }
+            }
+        }
+
+        for (Map.Entry<Long, Integer> allocation : allocatedPorts.entrySet()) {
+            availablePortsByNode.get(allocation.getKey()).remove(allocation.getValue());
+        }
+        return PortAllocation.success(allocatedPorts);
+    }
+
+    private boolean removeBatchRecords(List<Long> forwardIds) {
+        if (forwardIds.isEmpty()) {
+            return true;
+        }
+        try {
+            Boolean removed = new TransactionTemplate(transactionManager).execute(status -> {
+                boolean portsRemoved = forwardPortService.remove(
+                        new QueryWrapper<ForwardPort>().in("forward_id", forwardIds));
+                boolean forwardsRemoved = this.removeByIds(forwardIds);
+                if (!portsRemoved || !forwardsRemoved) {
+                    status.setRollbackOnly();
+                    return false;
+                }
+                return true;
+            });
+            return Boolean.TRUE.equals(removed);
+        } catch (RuntimeException e) {
+            log.error("批量导入回滚数据库记录失败，forwardIds={}", forwardIds, e);
+            return false;
+        }
+    }
+
+    private void retryBatchPlansIndividually(
+            List<BatchForwardPlan> plans,
+            List<ForwardBatchCreateResultDto> results,
+            List<Long> nodeIds,
+            Map<Long, Node> nodesById,
+            Tunnel tunnel,
+            UserTunnel userTunnel,
+            Integer limiter) {
+        List<IndividualNodeResult> nodeResults;
+        try {
+            nodeResults = createIndividualServicesInParallel(plans, nodeIds, nodesById, tunnel, userTunnel, limiter);
+        } catch (RuntimeException e) {
+            boolean cleaned = rollbackBatchServices(plansByNode(plans, nodeIds), userTunnel);
+            finishFailedBatch(plans, results, cleaned, "节点逐条创建异常: " + safeErrorMessage(e));
+            return;
+        }
+        Map<BatchForwardPlan, List<IndividualNodeResult>> resultsByPlan = new IdentityHashMap<>();
+        for (IndividualNodeResult nodeResult : nodeResults) {
+            resultsByPlan.computeIfAbsent(nodeResult.plan(), ignored -> new ArrayList<>()).add(nodeResult);
+        }
+
+        List<BatchForwardPlan> successfulPlans = new ArrayList<>();
+        for (BatchForwardPlan plan : plans) {
+            String serviceName = buildServiceName(plan.forward.getId(), plan.forward.getUserId(), userTunnel);
+            ForwardBatchCreateResultDto result = results.get(plan.index);
+            result.setForwardName(plan.forward.getName());
+            List<IndividualNodeResult> planResults = resultsByPlan.getOrDefault(plan, Collections.emptyList());
+            IndividualNodeResult failedResult = planResults.stream()
+                    .filter(nodeResult -> !isSuccessfulNodeCommand(nodeResult.response()))
+                    .findFirst()
+                    .orElse(null);
+            if (failedResult == null && planResults.size() == nodeIds.size()) {
+                successfulPlans.add(plan);
+                continue;
+            }
+
+            Map<Long, List<BatchForwardPlan>> attemptedByNode = new LinkedHashMap<>();
+            for (Long nodeId : nodeIds) {
+                attemptedByNode.put(nodeId, List.of(plan));
+            }
+            boolean cleaned = rollbackBatchServices(attemptedByNode, userTunnel);
+            String failureMessage = failedResult == null
+                    ? "部分节点未返回结果"
+                    : failedResult.error() != null
+                            ? failedResult.error()
+                            : failedResult.response() == null || failedResult.response().getMsg() == null
+                                    ? "节点无响应"
+                                    : failedResult.response().getMsg();
+            finishFailedBatch(List.of(plan), results, cleaned, failureMessage);
+        }
+
+        if (!activateBatchPlans(successfulPlans)) {
+            Map<Long, List<BatchForwardPlan>> attemptedByNode = plansByNode(successfulPlans, nodeIds);
+            boolean cleaned = rollbackBatchServices(attemptedByNode, userTunnel);
+            finishFailedBatch(successfulPlans, results, cleaned, "节点已响应，但保存启用状态失败");
+            return;
+        }
+        markBatchPlansSuccessful(successfulPlans, results);
+    }
+
+    private List<IndividualNodeResult> createIndividualServicesInParallel(
+            List<BatchForwardPlan> plans,
+            List<Long> nodeIds,
+            Map<Long, Node> nodesById,
+            Tunnel tunnel,
+            UserTunnel userTunnel,
+            Integer limiter) {
+        int commandCount = plans.size() * nodeIds.size();
+        int poolSize = Math.min(MAX_PARALLEL_NODE_COMMANDS, commandCount);
+        List<IndividualNodeResult> results = new ArrayList<>(commandCount);
+        try (ExecutorService executor = Executors.newFixedThreadPool(Math.max(1, poolSize))) {
+            List<Future<IndividualNodeResult>> futures = new ArrayList<>(commandCount);
+            for (BatchForwardPlan plan : plans) {
+                String serviceName = buildServiceName(plan.forward.getId(), plan.forward.getUserId(), userTunnel);
+                for (Long nodeId : nodeIds) {
+                    futures.add(executor.submit(() -> {
+                        try {
+                            GostDto response = GostUtil.AddAndUpdateService(
+                                    serviceName, limiter, nodesById.get(nodeId), plan.forward,
+                                    plan.forwardPortsByNode.get(nodeId), tunnel, "AddService");
+                            return new IndividualNodeResult(plan, nodeId, response, null);
+                        } catch (RuntimeException e) {
+                            return new IndividualNodeResult(plan, nodeId, null, safeErrorMessage(e));
+                        }
+                    }));
+                }
+            }
+            for (Future<IndividualNodeResult> future : futures) {
+                results.add(future.get());
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("等待节点逐条创建被中断", e);
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("节点逐条创建任务失败", e.getCause());
+        }
+        return results;
+    }
+
+    private Map<Long, List<BatchForwardPlan>> plansByNode(List<BatchForwardPlan> plans, List<Long> nodeIds) {
+        Map<Long, List<BatchForwardPlan>> plansByNode = new LinkedHashMap<>();
+        for (Long nodeId : nodeIds) {
+            List<BatchForwardPlan> nodePlans = plans.stream()
+                    .filter(plan -> plan.portsByNode.containsKey(nodeId))
+                    .toList();
+            if (!nodePlans.isEmpty()) {
+                plansByNode.put(nodeId, nodePlans);
+            }
+        }
+        return plansByNode;
+    }
+
+    private void markBatchPlansFailed(
+            List<BatchForwardPlan> plans, List<ForwardBatchCreateResultDto> results, String message) {
+        String failureMessage = message == null || message.isBlank() ? "批量创建失败" : message;
+        for (BatchForwardPlan plan : plans) {
+            ForwardBatchCreateResultDto result = results.get(plan.index);
+            result.setSuccess(false);
+            result.setMessage(failureMessage);
+            result.setForwardName(plan.forward.getName());
+        }
+    }
+
+    private boolean rollbackBatchServices(
+            Map<Long, List<BatchForwardPlan>> attemptedByNode, UserTunnel userTunnel) {
+        Map<Long, JSONArray> serviceNamesByNode = new LinkedHashMap<>();
+        for (Map.Entry<Long, List<BatchForwardPlan>> entry : attemptedByNode.entrySet()) {
+            JSONArray serviceNames = new JSONArray();
+            for (BatchForwardPlan plan : entry.getValue()) {
+                String prefix = buildServiceName(plan.forward.getId(), plan.forward.getUserId(), userTunnel);
+                serviceNames.add(prefix + "_tcp");
+                serviceNames.add(prefix + "_udp");
+            }
+            serviceNamesByNode.put(entry.getKey(), serviceNames);
+        }
+        return deleteServicesByNode(serviceNamesByNode);
+    }
+
+    private boolean deleteServicesByNode(Map<Long, JSONArray> serviceNamesByNode) {
+        if (serviceNamesByNode.isEmpty()) {
+            return true;
+        }
+        int poolSize = Math.min(MAX_PARALLEL_NODE_COMMANDS, serviceNamesByNode.size());
+        try (ExecutorService executor = Executors.newFixedThreadPool(poolSize)) {
+            List<Future<Boolean>> futures = new ArrayList<>(serviceNamesByNode.size());
+            for (Map.Entry<Long, JSONArray> entry : serviceNamesByNode.entrySet()) {
+                futures.add(executor.submit(() -> GostUtil.deleteServicesAndVerify(entry.getKey(), entry.getValue())));
+            }
+            boolean deleted = true;
+            for (Future<Boolean> future : futures) {
+                deleted &= future.get();
+            }
+            return deleted;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("等待批量导入节点回滚被中断", e);
+            return false;
+        } catch (ExecutionException e) {
+            log.warn("批量导入节点回滚任务失败", e.getCause());
+            return false;
+        }
+    }
+
+    private void finishFailedBatch(
+            List<BatchForwardPlan> plans,
+            List<ForwardBatchCreateResultDto> results,
+            boolean nodeServicesCleaned,
+            String message) {
+        boolean recordsRemoved = nodeServicesCleaned
+                && removeBatchRecords(plans.stream().map(plan -> plan.forward.getId()).toList());
+        String failureMessage = message == null || message.isBlank() ? "批量创建失败" : message;
+        if (!recordsRemoved) {
+            failureMessage += "；节点服务或数据库回滚未能完整确认，已保留端口记录避免再次分配冲突";
+        }
+        markBatchPlansFailed(plans, results, failureMessage);
+    }
+
+    private String safeErrorMessage(Throwable error) {
+        String message = error == null ? null : error.getMessage();
+        return message == null || message.isBlank() ? "未知错误" : message;
+    }
+
     /**
      * 回滚创建转发过程中已下发成功的节点服务。
      * 每个节点上有 tcp / udp 两条 service，名字前缀相同、后缀不同。
@@ -905,7 +1550,9 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             se.add(jsonObject.getString("name") + "_tcp");
             se.add(jsonObject.getString("name") + "_udp");
             GostDto deleteService = GostUtil.DeleteService(jsonObject.getLong("node_id"), se);
-            log.warn("回滚服务失败: {}", deleteService);
+            if (deleteService == null || !Objects.equals(deleteService.getMsg(), "OK")) {
+                log.warn("回滚服务失败: {}", deleteService);
+            }
         }
     }
 
@@ -1000,6 +1647,42 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
 
         List<Integer> parsedPorts = TunnelServiceImpl.parsePorts(node.getPort());
         return TunnelServiceImpl.filterAvailablePorts(parsedPorts, usedPorts);
+    }
+
+    private static class BatchForwardPlan {
+        private final int index;
+        private final Forward forward;
+        private final Map<Long, Integer> portsByNode;
+        private final Map<Long, ForwardPort> forwardPortsByNode = new HashMap<>();
+
+        private BatchForwardPlan(int index, Forward forward, Map<Long, Integer> portsByNode) {
+            this.index = index;
+            this.forward = forward;
+            this.portsByNode = portsByNode;
+        }
+    }
+
+    private record NodeBatchResult(Long nodeId, GostDto response, String error) {}
+
+    private record IndividualNodeResult(
+            BatchForwardPlan plan, Long nodeId, GostDto response, String error) {}
+
+    private static class PortAllocation {
+        private final Map<Long, Integer> ports;
+        private final String error;
+
+        private PortAllocation(Map<Long, Integer> ports, String error) {
+            this.ports = ports;
+            this.error = error;
+        }
+
+        private static PortAllocation success(Map<Long, Integer> ports) {
+            return new PortAllocation(ports, null);
+        }
+
+        private static PortAllocation failed(String error) {
+            return new PortAllocation(Collections.emptyMap(), error);
+        }
     }
 
 

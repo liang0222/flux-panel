@@ -376,8 +376,9 @@ func (w *WebSocketReporter) routeCommand(ctx context.Context, cmd CommandMessage
 	switch cmd.Type {
 	case "GetActiveServices":
 		response.Type = "GetActiveServicesResponse"
-		response.Data = map[string][]activeServiceInfo{
-			"services": listActiveServices(),
+		response.Data = map[string]interface{}{
+			"services":          listActiveServices(),
+			"atomicBatchCreate": true,
 		}
 
 	// Service 相关命令

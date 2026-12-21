@@ -67,7 +67,7 @@ class WebSocketServerJsonTest {
             assertEquals("opaque-ws-fixture-command", packet.getJSONObject("data").getString("name"));
             String response = JSON.toJSONString(Map.of(
                     "type", "PingResponse", "requestId", packet.getString("requestId"),
-                    "message", "opaque-ws-fixture-message", "data", Map.of(
+                    "message", "opaque-ws-fixture-message", "success", true, "data", Map.of(
                             "success", true, "averageTime", 12.5, "detail", "opaque-ws-fixture-data")));
             if (encrypted) {
                 response = JSON.toJSONString(Map.of(
@@ -82,6 +82,7 @@ class WebSocketServerJsonTest {
             GostDto result = WebSocketServer.send_msg(NODE_ID, Map.of("name", "opaque-ws-fixture-command"), "Ping");
 
             assertEquals("opaque-ws-fixture-message", result.getMsg());
+            assertEquals(0, result.getCode());
             JSONObject data = assertInstanceOf(JSONObject.class, result.getData());
             assertTrue(data.getBooleanValue("success"));
             assertEquals(12.5, data.getDoubleValue("averageTime"));

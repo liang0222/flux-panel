@@ -34,6 +34,7 @@ import { CSS } from '@dnd-kit/utilities';
 
 import { 
   createForward, 
+  createForwardsBatch,
   getForwardList, 
   updateForward, 
   deleteForward,
@@ -180,6 +181,7 @@ export default function ForwardPage() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importData, setImportData] = useState('');
   const [importLoading, setImportLoading] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ completed: number; total: number } | null>(null);
   const [selectedTunnelForImport, setSelectedTunnelForImport] = useState<number | null>(null);
   const [importResults, setImportResults] = useState<Array<{
     line: string;
@@ -906,106 +908,121 @@ export default function ForwardPage() {
 
     setImportLoading(true);
     setImportResults([]); // 清空之前的结果
+    setImportProgress(null);
 
     try {
-      const lines = importData.trim().split('\n').filter(line => line.trim());
-      
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
+      const lines = importData.trim().split(/\r?\n/).filter(line => line.trim());
+      const validItems: Array<{
+        line: string;
+        name: string;
+        remoteAddr: string;
+        inPort: number | null;
+      }> = [];
+      const results: typeof importResults = [];
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
         const parts = line.split('|');
-        
         if (parts.length < 2) {
-          setImportResults(prev => [{
-            line,
-            success: false,
-            message: '格式错误：需要至少包含目标地址和转发名称'
-          }, ...prev]);
+          results.push({ line, success: false, message: '格式错误：需要至少包含目标地址和转发名称' });
           continue;
         }
 
         const [remoteAddr, name, inPort] = parts;
-        
         if (!remoteAddr.trim() || !name.trim()) {
-          setImportResults(prev => [{
-            line,
-            success: false,
-            message: '目标地址和转发名称不能为空'
-          }, ...prev]);
+          results.push({ line, success: false, message: '目标地址和转发名称不能为空' });
           continue;
         }
 
-        // 验证远程地址格式 - 支持单个地址或多个地址用逗号分隔
         const addresses = remoteAddr.trim().split(',');
         const addressPattern = /^[^:]+:\d+$/;
-        const isValidFormat = addresses.every(addr => addressPattern.test(addr.trim()));
-        
-        if (!isValidFormat) {
-          setImportResults(prev => [{
+        if (!addresses.every(addr => addressPattern.test(addr.trim()))) {
+          results.push({
             line,
             success: false,
             message: '目标地址格式错误，应为 地址:端口 格式，多个地址用逗号分隔'
-          }, ...prev]);
+          });
           continue;
         }
 
-        try {
-          // 处理入口端口
-          let portNumber: number | null = null;
-          if (inPort && inPort.trim()) {
-            const port = parseInt(inPort.trim());
-            if (isNaN(port) || port < 1 || port > 65535) {
-              setImportResults(prev => [{
-                line,
-                success: false,
-                message: '入口端口格式错误，应为1-65535之间的数字'
-              }, ...prev]);
-              continue;
+        let portNumber: number | null = null;
+        if (inPort && inPort.trim()) {
+          const port = parseInt(inPort.trim());
+          if (isNaN(port) || port < 1 || port > 65535) {
+            results.push({ line, success: false, message: '入口端口格式错误，应为1-65535之间的数字' });
+            continue;
+          }
+          portNumber = port;
+        }
+
+        validItems.push({
+          line,
+          name: name.trim(),
+          remoteAddr: remoteAddr.trim(),
+          inPort: portNumber
+        });
+      }
+
+      if (validItems.length > 0) {
+        const batchSize = 20;
+        let completed = 0;
+        setImportProgress({ completed, total: validItems.length });
+
+        for (let offset = 0; offset < validItems.length; offset += batchSize) {
+          const batchItems = validItems.slice(offset, offset + batchSize);
+          try {
+            const response = await createForwardsBatch(batchItems.map(item => ({
+              name: item.name,
+              tunnelId: selectedTunnelForImport,
+              inPort: item.inPort,
+              remoteAddr: item.remoteAddr,
+              strategy: 'fifo'
+            })));
+
+            if (response.code === 0 && Array.isArray(response.data)) {
+              const resultsByIndex = new Map(response.data.map(result => [result.index, result]));
+              for (let i = 0; i < batchItems.length; i++) {
+                const item = batchItems[i];
+                const result = resultsByIndex.get(i);
+                results.push({
+                  line: item.line,
+                  success: result?.success === true,
+                  message: result?.message || '创建失败',
+                  forwardName: result?.forwardName || item.name
+                });
+              }
+            } else {
+              for (const item of batchItems) {
+                results.push({ line: item.line, success: false, message: response.msg || '创建失败' });
+              }
             }
-            portNumber = port;
+          } catch {
+            for (const item of batchItems) {
+              results.push({ line: item.line, success: false, message: '网络错误，创建失败' });
+            }
           }
 
-          // 调用创建转发接口
-          const response = await createForward({
-            name: name.trim(),
-            tunnelId: selectedTunnelForImport, // 使用用户选择的隧道
-            inPort: portNumber, // 使用指定端口或自动分配
-            remoteAddr: remoteAddr.trim(),
-            strategy: 'fifo'
-          });
-
-          if (response.code === 0) {
-            setImportResults(prev => [{
-              line,
-              success: true,
-              message: '创建成功',
-              forwardName: name.trim()
-            }, ...prev]);
-          } else {
-            setImportResults(prev => [{
-              line,
-              success: false,
-              message: response.msg || '创建失败'
-            }, ...prev]);
-          }
-        } catch {
-          setImportResults(prev => [{
-            line,
-            success: false,
-            message: '网络错误，创建失败'
-          }, ...prev]);
+          completed += batchItems.length;
+          setImportProgress({ completed, total: validItems.length });
         }
       }
-      
-      
-      toast.success(`导入执行完成`);
-      
-      // 导入完成后刷新转发列表
-      await loadData(false);
+
+      setImportResults(results.reverse());
+      const successCount = results.filter(result => result.success).length;
+      const failureCount = results.length - successCount;
+      const summary = `导入完成，成功 ${successCount} 条，失败 ${failureCount} 条`;
+      if (successCount === 0 && failureCount > 0) {
+        toast.error(summary);
+      } else {
+        toast.success(summary);
+      }
+      if (successCount > 0) await loadData(false);
     } catch (error) {
       console.error('导入失败:', error);
       toast.error('导入过程中发生错误');
     } finally {
       setImportLoading(false);
+      setImportProgress(null);
     }
   };
 
@@ -1793,6 +1810,27 @@ export default function ForwardPage() {
             </ModalHeader>
             <ModalBody className="pb-6">
               <div className="space-y-4">
+                {importLoading && importProgress && (
+                  <div className="space-y-2" aria-live="polite">
+                    <div className="flex items-center justify-between text-sm text-default-500">
+                      <span>正在导入转发数据</span>
+                      <span>{importProgress.completed} / {importProgress.total}</span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={importProgress.total}
+                      aria-valuenow={importProgress.completed}
+                      className="h-2 overflow-hidden rounded-full bg-default-200"
+                    >
+                      <div
+                        className="h-full rounded-full bg-warning transition-[width] duration-200"
+                        style={{ width: ((importProgress.completed / importProgress.total) * 100) + '%' }}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {/* 隧道选择 */}
                 <div>
                   <Select
@@ -1805,6 +1843,7 @@ export default function ForwardPage() {
                     }}
                     variant="bordered"
                     isRequired
+                    isDisabled={importLoading}
                   >
                     {tunnels.map((tunnel) => (
                       <SelectItem key={tunnel.id.toString()} textValue={tunnel.name}>
@@ -1947,6 +1986,7 @@ export default function ForwardPage() {
                     placeholder="请输入要导入的转发数据，格式：目标地址|转发名称|入口端口"
                     value={importData}
                     onChange={(e) => setImportData(e.target.value)}
+                    isDisabled={importLoading}
                     variant="flat"
                     minRows={8}
                     maxRows={12}

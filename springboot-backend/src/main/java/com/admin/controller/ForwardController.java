@@ -2,6 +2,7 @@ package com.admin.controller;
 
 import com.admin.common.aop.LogAnnotation;
 import com.admin.common.dto.ForwardDto;
+import com.admin.common.dto.ForwardBatchCreateDto;
 import com.admin.common.dto.ForwardUpdateDto;
 import com.admin.common.lang.R;
 import com.admin.service.ForwardService;
@@ -30,6 +31,12 @@ public class ForwardController extends BaseController {
     @PostMapping("/create")
     public R create(@Validated @RequestBody ForwardDto forwardDto) {
         return forwardService.createForward(forwardDto);
+    }
+
+    @LogAnnotation
+    @PostMapping("/batch-create")
+    public R createBatch(@RequestBody ForwardBatchCreateDto request) {
+        return forwardService.createForwardsBatch(request == null ? null : request.getForwards());
     }
 
     @LogAnnotation

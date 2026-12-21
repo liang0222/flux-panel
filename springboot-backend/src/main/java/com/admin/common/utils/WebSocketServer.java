@@ -98,12 +98,16 @@ public class WebSocketServer extends TextWebSocketHandler {
                         String responseMessage = responseJson.getString("message");
                         String responseType = responseJson.getString("type");
                         JSONObject responseData = responseJson.getJSONObject("data");
+                        Boolean commandSucceeded = responseJson.getBoolean("success");
                         
                         if (requestId != null) {
                             CompletableFuture<GostDto> future = pendingRequests.remove(requestId);
 
                             if (future != null) {
                                 GostDto result = new GostDto();
+                                if (commandSucceeded != null) {
+                                    result.setCode(commandSucceeded ? 0 : 1);
+                                }
                                 
                                 // 根据响应类型处理不同的数据
                                 if ("PingResponse".equals(responseType) && responseData != null) {
@@ -468,6 +472,7 @@ public class WebSocketServer extends TextWebSocketHandler {
         if (nodeSession == null) {
             log.info("发送消息失败：节点 {} 不在线或会话不存在", node_id);
             GostDto result = new GostDto();
+            result.setCode(2);
             result.setMsg("节点不在线");
             return result;
         }
@@ -477,6 +482,7 @@ public class WebSocketServer extends TextWebSocketHandler {
             nodeSessions.remove(node_id);
             sessionLocks.remove(nodeSession.getId());
             GostDto result = new GostDto();
+            result.setCode(2);
             result.setMsg("节点连接已断开");
             return result;
         }
@@ -507,6 +513,7 @@ public class WebSocketServer extends TextWebSocketHandler {
             pendingRequests.remove(requestId);
 
             GostDto result = new GostDto();
+            result.setCode(2);
             if (e instanceof java.util.concurrent.TimeoutException) {
                 result.setMsg("等待响应超时");
                 log.info("节点 {} 响应超时，可能存在连接问题", node_id);

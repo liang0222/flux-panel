@@ -23,17 +23,25 @@ public class GostUtil {
      * implement this read-only command, so they retain the database-only allocator.
      */
     public static Set<Integer> getActiveServicePorts(Long nodeId, String ignoredServicePrefix) {
+        return getActiveServiceSnapshot(nodeId, ignoredServicePrefix).ports();
+    }
+
+    public record ActiveServiceSnapshot(Set<Integer> ports, boolean atomicBatchCreate) {}
+
+    public static ActiveServiceSnapshot getActiveServiceSnapshot(Long nodeId, String ignoredServicePrefix) {
         GostDto response = WebSocketServer.send_msg(nodeId, new JSONObject(), "GetActiveServices");
         String message = response == null || response.getMsg() == null ? "节点无响应" : response.getMsg();
         if (!Objects.equals(message, "OK")) {
             if (message.contains("未知命令类型") || message.toLowerCase().contains("unknown command")) {
                 log.warn("节点 {} 尚不支持运行服务端口查询，端口分配暂按面板记录执行，请升级节点端", nodeId);
-                return Collections.emptySet();
+                return new ActiveServiceSnapshot(Collections.emptySet(), false);
             }
             throw new RuntimeException("读取节点当前监听端口失败: " + message);
         }
 
-        return parseActiveServicePorts(response.getData(), ignoredServicePrefix);
+        boolean atomicBatchCreate = response.getData() instanceof JSONObject data
+                && data.getBooleanValue("atomicBatchCreate");
+        return new ActiveServiceSnapshot(parseActiveServicePorts(response.getData(), ignoredServicePrefix), atomicBatchCreate);
     }
 
     static Set<Integer> parseActiveServicePorts(Object responseData, String ignoredServicePrefix) {
@@ -259,6 +267,34 @@ public class GostUtil {
 
     public static GostDto AddAndUpdateService(String name, Integer limiter, Node node, Forward forward, ForwardPort forwardPort, Tunnel tunnel, String meth) {
         JSONArray services = new JSONArray();
+        appendForwardServices(services, name, limiter, node, forward, forwardPort, tunnel);
+        GostDto gostDto = WebSocketServer.send_msg(node.getId(), services, meth);
+        if (gostDto.getMsg().contains("exists")){
+            gostDto.setMsg("OK");
+        }
+        return gostDto;
+    }
+
+    public static GostDto AddAndUpdateServices(
+            Integer limiter,
+            Node node,
+            List<Forward> forwards,
+            Map<Long, ForwardPort> forwardPorts,
+            Tunnel tunnel,
+            UserTunnel userTunnel,
+            String meth) {
+        JSONArray services = new JSONArray();
+        int userTunnelId = userTunnel == null ? 0 : userTunnel.getId();
+        for (Forward forward : forwards) {
+            String name = forward.getId() + "_" + forward.getUserId() + "_" + userTunnelId;
+            ForwardPort forwardPort = forwardPorts.get(forward.getId());
+            appendForwardServices(services, name, limiter, node, forward, forwardPort, tunnel);
+        }
+        return WebSocketServer.send_msg(node.getId(), services, meth);
+    }
+
+    private static void appendForwardServices(
+            JSONArray services, String name, Integer limiter, Node node, Forward forward, ForwardPort forwardPort, Tunnel tunnel) {
         String[] protocols = {"tcp", "udp"};
         for (String protocol : protocols) {
             JSONObject service = new JSONObject();
@@ -298,11 +334,6 @@ public class GostUtil {
 
             services.add(service);
         }
-        GostDto gostDto = WebSocketServer.send_msg(node.getId(), services, meth);
-        if (gostDto.getMsg().contains("exists")){
-            gostDto.setMsg("OK");
-        }
-        return gostDto;
     }
 
     public static GostDto DeleteService(Long node_id, JSONArray services) {
@@ -313,6 +344,52 @@ public class GostUtil {
             gostDto.setMsg("OK");
         }
         return gostDto;
+    }
+
+    /**
+     * Removes services and confirms every requested name was removed. The node
+     * validates a delete list before deleting any entry, so retry each name
+     * separately when a mixed present/missing list is rejected.
+     */
+    public static boolean deleteServicesAndVerify(Long nodeId, JSONArray services) {
+        if (services == null || services.isEmpty()) {
+            return true;
+        }
+
+        GostDto batchResponse = sendDeleteServices(nodeId, services);
+        if (isCommandSuccessful(batchResponse)) {
+            return true;
+        }
+        if (batchResponse == null || !Objects.equals(batchResponse.getCode(), 1)) {
+            return false;
+        }
+
+        for (Object serviceName : services) {
+            JSONArray singleService = new JSONArray();
+            singleService.add(serviceName);
+            GostDto response = sendDeleteServices(nodeId, singleService);
+            if (isCommandSuccessful(response) || isServiceNotFound(response)) {
+                continue;
+            }
+            log.warn("节点 {} 上服务 {} 清理未确认: {}", nodeId, serviceName, response);
+            return false;
+        }
+        return true;
+    }
+
+    private static GostDto sendDeleteServices(Long nodeId, JSONArray services) {
+        JSONObject data = new JSONObject();
+        data.put("services", services);
+        return WebSocketServer.send_msg(nodeId, data, "DeleteService");
+    }
+
+    private static boolean isCommandSuccessful(GostDto response) {
+        return response != null && Objects.equals(response.getMsg(), "OK");
+    }
+
+    private static boolean isServiceNotFound(GostDto response) {
+        String message = response == null || response.getMsg() == null ? "" : response.getMsg();
+        return message.toLowerCase().contains("not found") || message.contains("不存在");
     }
 
     public static GostDto PauseAndResumeService(Long node_id, String name, String meth) {
