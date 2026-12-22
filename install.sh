@@ -19,7 +19,7 @@ fi
 
 # 发布任务会用构建产物核对脚本内固定的 SHA-256；镜像站只负责传输。
 AGENT_REPO="liang0222/flux-panel"
-AGENT_RELEASE_TAG="2.0.7-beta-r20"
+AGENT_RELEASE_TAG="2.0.7-beta-r21"
 INSTALL_DIR="/etc/flux_agent"
 SERVICE_DIR="/etc/systemd/system"
 OPENRC_CONF_DIR="/etc/conf.d"
@@ -228,8 +228,8 @@ download_agent() {
   local dest="$1" arch expected base source actual url host payload="$1.download"
   arch=$(get_architecture) || return 1
   case "$arch" in
-    amd64) expected=dc5be6c2ab97ebd51023072c8f4d80c8641acda91f387250ad28bedb0509fad3 ;;
-    arm64) expected=81b0db1deacfaabe2ad33ea39d1e4e7c03f40a03a366540997ab5cd6bb7697b8 ;;
+    amd64) expected=14bb1420d30dce5afeecb55c212094343c71eedfa51310ce84c416b44aa58e7c ;;
+    arm64) expected=f3d1fe07a6e42fa0ea76d48fdecb2cbcc62fae791c1a6ddb7a501a212cfda2a1 ;;
   esac
   expected=${FLUX_AGENT_SHA256:-$expected}
   [[ $expected =~ ^[0-9a-f]{64}$ ]] || {
