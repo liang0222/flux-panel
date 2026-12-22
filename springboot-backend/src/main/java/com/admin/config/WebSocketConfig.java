@@ -7,11 +7,14 @@ import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
+import org.springframework.web.socket.server.standard.ServletServerContainerFactoryBean;
 
 
 @Configuration
 @EnableWebSocket
 public class WebSocketConfig implements WebSocketConfigurer {
+
+    private static final int MAX_TEXT_MESSAGE_BUFFER_BYTES = 256 * 1024;
 
     private final WebSocketInterceptor webSocketInterceptor;
     private final PanelOriginPolicy originPolicy;
@@ -33,6 +36,15 @@ public class WebSocketConfig implements WebSocketConfigurer {
     @Bean
     public WebSocketHandler myHandler() {
         return new WebSocketServer();
+    }
+
+    @Bean
+    public ServletServerContainerFactoryBean webSocketContainerFactory() {
+        ServletServerContainerFactoryBean container = new ServletServerContainerFactoryBean();
+        // Encrypted GetActiveServices snapshots exceed Tomcat's small default once a node
+        // has many listeners. Keep the limit bounded while allowing normal large snapshots.
+        container.setMaxTextMessageBufferSize(MAX_TEXT_MESSAGE_BUFFER_BYTES);
+        return container;
     }
 
 }
