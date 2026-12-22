@@ -1,6 +1,7 @@
 package com.admin.config;
 
 import com.admin.common.utils.WebSocketServer;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.socket.WebSocketHandler;
@@ -14,7 +15,7 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 @EnableWebSocket
 public class WebSocketConfig implements WebSocketConfigurer {
 
-    private static final int MAX_TEXT_MESSAGE_BUFFER_BYTES = 256 * 1024;
+    static final int MAX_TEXT_MESSAGE_BUFFER_BYTES = 256 * 1024;
 
     private final WebSocketInterceptor webSocketInterceptor;
     private final PanelOriginPolicy originPolicy;
@@ -39,6 +40,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
     }
 
     @Bean
+    @ConditionalOnProperty(prefix = "flux.websocket", name = "large-message-support-enabled", havingValue = "true")
     public ServletServerContainerFactoryBean webSocketContainerFactory() {
         ServletServerContainerFactoryBean container = new ServletServerContainerFactoryBean();
         // Encrypted GetActiveServices snapshots exceed Tomcat's small default once a node

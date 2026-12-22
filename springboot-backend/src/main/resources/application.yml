@@ -93,6 +93,10 @@ server:
     include-message: never
     include-binding-errors: never
 
+flux:
+  websocket:
+    large-message-support-enabled: ${FLUX_WEBSOCKET_LARGE_MESSAGE_SUPPORT_ENABLED:false}
+
 mybatis-plus:
   mapper-locations: classpath*:/mapper/**Mapper.xml
 #  configuration:
