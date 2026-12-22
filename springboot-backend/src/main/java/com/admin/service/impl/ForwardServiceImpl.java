@@ -43,6 +43,7 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
 
     private static final long BYTES_TO_GB = 1024L * 1024L * 1024L;
     private static final int MAX_PARALLEL_NODE_COMMANDS = 32;
+    private static final int MAX_FORWARD_BATCH_SIZE = 100;
 
     @Resource
     @Lazy
@@ -264,8 +265,8 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         if (forwardDtos == null || forwardDtos.isEmpty()) {
             return R.err("没有可导入的转发数据");
         }
-        if (forwardDtos.size() > 20) {
-            return R.err("每批最多导入20条转发，请分批提交");
+        if (forwardDtos.size() > MAX_FORWARD_BATCH_SIZE) {
+            return R.err("每批最多导入100条转发，请分批提交");
         }
 
         List<ForwardBatchCreateResultDto> results = new ArrayList<>(forwardDtos.size());

@@ -158,7 +158,7 @@ function buttonByText(renderer, text) {
     .find((button) => button.children.includes(text));
 }
 
-test("imports in batches of 20 and keeps partial failures visible in the import modal", async (t) => {
+test("imports in batches of 100 and keeps partial failures visible in the import modal", async (t) => {
   const batchCalls = [];
   let resolveSecondBatch;
   const harness = createHarness(t, (items) => {
@@ -189,7 +189,7 @@ test("imports in batches of 20 and keeps partial failures visible in the import 
   await act(async () => tunnelSelect.props.onChange({ target: { value: "7" } }));
 
   const importTextarea = harness.renderer.root.findByProps({ "aria-label": "导入数据" });
-  const inputLines = Array.from({ length: 21 }, (_, index) =>
+  const inputLines = Array.from({ length: 101 }, (_, index) =>
     "example-" + index + ".com:443|转发-" + index + "|",
   ).join("\n");
   await act(async () =>
@@ -204,11 +204,11 @@ test("imports in batches of 20 and keeps partial failures visible in the import 
     await Promise.resolve();
   });
 
-  assert.deepEqual(batchCalls.map((items) => items.length), [20, 1]);
+  assert.deepEqual(batchCalls.map((items) => items.length), [100, 1]);
   assert.match(JSON.stringify(harness.renderer.toJSON()), /正在导入转发数据/);
   const progress = harness.renderer.root.findByProps({ role: "progressbar" });
-  assert.equal(progress.props["aria-valuemax"], 21);
-  assert.equal(progress.props["aria-valuenow"], 20);
+  assert.equal(progress.props["aria-valuemax"], 101);
+  assert.equal(progress.props["aria-valuenow"], 100);
   assert.equal(tunnelSelect.props.disabled, true);
 
   await act(async () => {
@@ -224,6 +224,6 @@ test("imports in batches of 20 and keeps partial failures visible in the import 
   assert.match(rendered, /转发-4/);
   const summary = harness.renderer.root
     .findAllByType("span")
-    .find((element) => element.children.join("") === "成功：20 / 总计：21");
+    .find((element) => element.children.join("") === "成功：100 / 总计：101");
   assert.ok(summary);
 });

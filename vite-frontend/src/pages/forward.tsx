@@ -964,7 +964,7 @@ export default function ForwardPage() {
       }
 
       if (validItems.length > 0) {
-        const batchSize = 20;
+        const batchSize = 100;
         let completed = 0;
         setImportProgress({ completed, total: validItems.length });
 

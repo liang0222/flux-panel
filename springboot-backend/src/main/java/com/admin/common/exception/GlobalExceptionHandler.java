@@ -40,7 +40,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(value = Exception.class)
     public R Exception(Exception e){
-        log.warn("请求处理失败，异常类型 {}", e.getClass().getName());
+        log.error("请求处理失败，异常类型 {}", e.getClass().getName(), e);
         return R.err(-2, "请求处理失败");
     }
 
