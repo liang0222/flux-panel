@@ -212,7 +212,8 @@ panel_compose() {
   # 始终使用明确的项目、路径及文件；部署参数来自指定 env 文件，避免 shell 值覆盖回滚/迁移配置。
   env -u JWT_SECRET -u FRONTEND_PORT -u BACKEND_PORT -u FRONTEND_BIND_IP -u BACKEND_BIND_IP \
     -u FRONTEND_BIND_IPV6 -u BACKEND_BIND_IPV6 -u FLUX_BACKEND_IMAGE -u FLUX_FRONTEND_IMAGE \
-    -u PANEL_ALLOWED_ORIGINS COMPOSE_PROFILES= COMPOSE_REMOVE_ORPHANS=false COMPOSE_IGNORE_ORPHANS=false \
+    -u PANEL_ALLOWED_ORIGINS -u FLUX_WEBSOCKET_LARGE_MESSAGE_SUPPORT_ENABLED \
+    COMPOSE_PROFILES= COMPOSE_REMOVE_ORPHANS=false COMPOSE_IGNORE_ORPHANS=false \
     "${PANEL_COMPOSE[@]}" --project-name "$PANEL_PROJECT" --project-directory "$PANEL_DIR" \
     --env-file "$env_file" -f "$file" "$@"
 }
@@ -255,6 +256,7 @@ services:
       DB_PATH: /app/data/gost.db
       JWT_SECRET: ${JWT_SECRET:?请先在 .env 设置随机 JWT_SECRET（openssl rand -hex 32）}
       PANEL_ALLOWED_ORIGINS: ${PANEL_ALLOWED_ORIGINS:-}
+      FLUX_WEBSOCKET_LARGE_MESSAGE_SUPPORT_ENABLED: ${FLUX_WEBSOCKET_LARGE_MESSAGE_SUPPORT_ENABLED:-true}
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
       LOG_DIR: /app/logs
       JAVA_OPTS: "-Xms64m -Xmx512m -XX:MaxMetaspaceSize=192m -XX:TrimNativeHeapInterval=15000 -Dfile.encoding=UTF-8 -Duser.timezone=Asia/Shanghai"
