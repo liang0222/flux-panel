@@ -612,22 +612,13 @@ export default function NodePage() {
 
   return (
     
-      <div className="px-3 lg:px-6 py-8">
+      <div className="px-3 py-4 lg:px-6 lg:py-8">
         {/* 页面头部 */}
-        <div className="flex items-center justify-between mb-6">
-        <div className="flex-1">
-        </div>
-
-        <Button
-              size="sm"
-              variant="flat"
-              color="primary"
-              onPress={handleAdd}
-             
-            >
-              新增
-            </Button>
-     
+        <div className="flex items-center justify-between mb-4 lg:mb-6">
+          <h1 className="text-xl font-semibold lg:hidden">节点监控</h1>
+          <Button size="sm" variant="flat" color="primary" onPress={handleAdd}>
+            新增
+          </Button>
         </div>
 
         {/* 节点列表 */}
@@ -685,7 +676,7 @@ export default function NodePage() {
                     <div className="flex justify-between items-center text-sm min-w-0">
                       <span className="text-default-600 flex-shrink-0">IP</span>
                       <div className="text-right text-xs min-w-0 flex-1 ml-2">
-                      <span className="font-mono truncate block" title={node.serverIp.trim()}>
+                      <span className="font-mono break-all lg:truncate block" title={node.serverIp.trim()}>
                               {node.serverIp.trim()}
                       </span>
                       </div>

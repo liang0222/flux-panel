@@ -161,12 +161,12 @@ export default function FlowRankingPage() {
   const trafficScopeLabel = ranking?.trafficScopeLabel || "入站 + 出站";
 
   return (
-    <div className="px-3 lg:px-6 py-8">
+    <div className="px-3 py-4 lg:px-6 lg:py-8">
       {/* 页面头部 */}
-      <div className="flex flex-col gap-4 mb-6 lg:flex-row lg:items-start lg:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground mb-1">端口流量排行</h1>
-          <p className="text-sm text-default-600">
+      <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 mb-4 lg:mb-6 lg:items-start">
+        <div className="contents lg:block">
+          <h1 className="text-xl lg:text-2xl font-bold text-foreground lg:mb-1">端口流量排行</h1>
+          <p className="col-span-2 row-start-2 text-xs leading-relaxed sm:text-sm text-default-600">
             按端口转发规则统计所选时间范围内转发的总流量（{trafficScopeLabel}），每
             {" "}{ranking?.sampleIntervalMinutes || 5} 分钟采集一次，历史数据保留
             {" "}{ranking?.retentionDays || 31} 天
@@ -194,10 +194,12 @@ export default function FlowRankingPage() {
       </div>
 
       {/* 统计范围切换 */}
-      <div className="flex flex-wrap items-center gap-2 mb-6">
+      <div className="grid grid-cols-4 sm:flex gap-1.5 sm:gap-2 mb-4 lg:mb-6">
         {RANGE_OPTIONS.map(option => (
           <Button
             key={option.key}
+            aria-pressed={range === option.key}
+            className="min-w-0 px-1 sm:px-3"
             size="sm"
             variant={range === option.key ? "solid" : "flat"}
             color={range === option.key ? "primary" : "default"}
@@ -209,11 +211,11 @@ export default function FlowRankingPage() {
       </div>
 
       {/* 汇总信息 */}
-      <div className="grid grid-cols-2 gap-3 mb-6 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 mb-4 lg:mb-6 lg:grid-cols-4">
         <Card className="border border-default-200 dark:border-default-100/10">
-          <CardBody className="p-4">
+          <CardBody className="p-3 sm:p-4 [overflow-wrap:anywhere]">
             <p className="text-xs text-default-500 mb-1">总流量（{trafficScopeLabel}）</p>
-            <p className="text-xl font-semibold text-foreground break-all">
+            <p className="text-lg sm:text-xl font-semibold text-foreground">
               {formatFlow(ranking?.totalFlow)}
             </p>
             <p className="text-xs text-default-400 mt-1">
@@ -222,7 +224,7 @@ export default function FlowRankingPage() {
           </CardBody>
         </Card>
         <Card className="border border-default-200 dark:border-default-100/10">
-          <CardBody className="p-4">
+          <CardBody className="p-3 sm:p-4 [overflow-wrap:anywhere]">
             <p className="text-xs text-default-500 mb-1">参与排行端口</p>
             <p className="text-xl font-semibold text-foreground">
               {ranking?.portCount ?? 0}
@@ -234,7 +236,7 @@ export default function FlowRankingPage() {
           </CardBody>
         </Card>
         <Card className="border border-default-200 dark:border-default-100/10">
-          <CardBody className="p-4">
+          <CardBody className="p-3 sm:p-4 [overflow-wrap:anywhere]">
             <p className="text-xs text-default-500 mb-1">统计区间</p>
             <p className="text-sm font-semibold text-foreground">
               {ranking?.rangeLabel || "今天"}
@@ -248,7 +250,7 @@ export default function FlowRankingPage() {
           </CardBody>
         </Card>
         <Card className="border border-default-200 dark:border-default-100/10">
-          <CardBody className="p-4">
+          <CardBody className="p-3 sm:p-4 [overflow-wrap:anywhere]">
             <p className="text-xs text-default-500 mb-1">最近采集时间</p>
             <p className="text-sm font-semibold text-foreground">
               {ranking?.lastCollectTimeText || "暂无采集"}
@@ -306,7 +308,7 @@ export default function FlowRankingPage() {
                 className="border border-default-200 dark:border-default-100/10 hover:border-primary-200 transition-colors"
               >
                 <CardBody className="p-3 lg:p-4">
-                  <div className="flex items-start gap-3">
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2 sm:flex sm:gap-3">
                     <div
                       className={`flex items-center justify-center w-8 h-8 rounded-full text-sm font-semibold flex-shrink-0 ${getRankStyle(item.rank)}`}
                       title={`第 ${item.rank} 名`}
@@ -316,7 +318,7 @@ export default function FlowRankingPage() {
 
                     <div className="flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="font-semibold text-foreground truncate max-w-[16rem]">
+                        <span className="font-semibold text-foreground break-all sm:truncate sm:max-w-[16rem]">
                           {item.forwardName}
                         </span>
                         <code className="text-xs font-mono px-1.5 py-0.5 rounded bg-default-100 dark:bg-default-200/20 text-foreground">
@@ -335,7 +337,7 @@ export default function FlowRankingPage() {
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-default-500">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-default-500 [overflow-wrap:anywhere]">
                         <span>{item.tunnelName || "未知隧道"}</span>
                         {item.userName && <span>用户：{item.userName}</span>}
                         <span className="text-default-400">采集点 {item.sampleCount}</span>
@@ -355,11 +357,11 @@ export default function FlowRankingPage() {
                       </div>
                     </div>
 
-                    <div className="flex flex-col items-end flex-shrink-0 ml-1">
+                    <div className="col-span-2 flex flex-wrap items-center justify-between gap-x-2 tabular-nums sm:flex-col sm:items-end sm:shrink-0 sm:ml-1">
                       <span className="text-base lg:text-lg font-semibold text-foreground">
                         {formatFlow(item.totalFlow)}
                       </span>
-                      <div className="flex flex-col items-end gap-0.5 mt-1">
+                      <div className="flex flex-wrap gap-x-3 gap-y-0.5 sm:flex-col sm:items-end sm:mt-1">
                         <span className="text-xs text-primary-600 dark:text-primary-400">
                           入站 {formatFlow(item.inFlow)}
                         </span>

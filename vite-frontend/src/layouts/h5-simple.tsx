@@ -29,14 +29,15 @@ export default function H5SimpleLayout({
   };
 
   return (
-    <div className="flex flex-col min-h-screen bg-gray-100 dark:bg-black">
+    <div className="mobile-shell flex flex-col min-h-screen bg-gray-100 dark:bg-black">
       {/* 顶部导航栏 */}
-      <header className="bg-white dark:bg-black shadow-sm border-b border-gray-200 dark:border-gray-600 h-14 safe-top flex-shrink-0 flex items-center justify-between px-4 relative z-10">
-        <div className="flex items-center gap-2">
+      <header className="bg-white dark:bg-black shadow-sm border-b border-gray-200 dark:border-gray-600 mobile-header flex-shrink-0 flex items-center justify-between px-4 relative z-10">
+        <div className="flex min-w-0 items-center gap-2">
           <Button
             isIconOnly
             variant="light"
-            size="sm"
+            aria-label="返回我的"
+            className="h-11 w-11"
             onPress={handleBack}
           >
             <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
@@ -44,15 +45,12 @@ export default function H5SimpleLayout({
             </svg>
           </Button>
           <Logo size={20} />
-          <h1 className="text-sm font-bold text-foreground">{siteConfig.name}</h1>
-        </div>
-
-        <div className="flex items-center gap-2">
+          <h1 className="truncate text-sm font-bold text-foreground">{siteConfig.name}</h1>
         </div>
       </header>
 
       {/* 主内容区域 */}
-      <main className="flex-1 bg-gray-100 dark:bg-black pb-0">
+      <main className="min-w-0 flex-1 bg-gray-100 dark:bg-black">
         {children}
       </main>
     </div>

@@ -28,43 +28,20 @@ import { isLoggedIn } from "@/utils/auth";
 import { isWebViewFunc } from "@/utils/panel";
 import { getCachedConfig, siteConfig } from "@/config/site";
 
-// 检测是否为H5模式
-const useH5Mode = () => {
-  // 立即检测H5模式，避免初始渲染时的闪屏
-  const getInitialH5Mode = () => {
-    // 检测移动设备或小屏幕
-    const isMobile = window.innerWidth <= 768;
-    // 检测是否为移动端浏览器
-    const isMobileBrowser = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-    // 检测URL参数是否包含h5模式
-    const urlParams = new URLSearchParams(window.location.search);
-    const isH5Param = urlParams.get('h5') === 'true';
-    
-    return isMobile || isMobileBrowser || isH5Param;
-  };
-
-  const [isH5, setIsH5] = useState(getInitialH5Mode);
+function useH5Mode() {
+  const [compact, setCompact] = useState(() => window.innerWidth < 1024);
 
   useEffect(() => {
-    const checkH5Mode = () => {
-      // 检测移动设备或小屏幕
-      const isMobile = window.innerWidth <= 768;
-      // 检测是否为移动端浏览器
-      const isMobileBrowser = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-      // 检测URL参数是否包含h5模式
-      const urlParams = new URLSearchParams(window.location.search);
-      const isH5Param = urlParams.get('h5') === 'true';
-      
-      setIsH5(isMobile || isMobileBrowser || isH5Param);
-    };
-
-    window.addEventListener('resize', checkH5Mode);
-    
-    return () => window.removeEventListener('resize', checkH5Mode);
+    const onResize = () => setCompact(window.innerWidth < 1024);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  return isH5;
-};
+  return compact || window.matchMedia('(pointer: coarse)').matches ||
+    import.meta.env.MODE === 'mobile' || isWebViewFunc() ||
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
+    new URLSearchParams(window.location.search).get('h5') === 'true';
+}
 
 // 页面分包加载时的占位，保持在布局内部，避免整页闪烁
 const PageFallback = () => (
@@ -193,7 +170,7 @@ function App() {
       <Route 
         path="/flow-ranking" 
         element={
-          <ProtectedRoute>
+          <ProtectedRoute useSimpleLayout>
             <LazyPage><FlowRankingPage /></LazyPage>
           </ProtectedRoute>
         } 

@@ -335,7 +335,7 @@ export default function ConfigPage() {
 
   return (
     
-      <div className="p-6 max-w-4xl mx-auto">
+      <div className="p-3 sm:p-6 max-w-4xl mx-auto">
         {/* 页面标题 */}
         <div className="flex items-center gap-3 mb-6">
           <SettingsIcon className="w-8 h-8 text-primary" />
@@ -349,7 +349,7 @@ export default function ConfigPage() {
 
         <Card className="shadow-md">
           <CardHeader className="pb-4">
-            <div className="flex justify-between items-center w-full">
+            <div className="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center w-full">
               <div>
                 <h2 className="text-xl font-semibold">基本设置</h2>
                 <p className="text-sm text-gray-600 dark:text-gray-400">

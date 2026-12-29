@@ -1,59 +1,119 @@
 @import "tailwindcss";
 
 
-/* 移动端视口高度优化 */
-html, body {
-  height: 100%;
-  overflow-x: hidden;
-}
-
-/* 现代浏览器使用 100dvh，避免地址栏收起/展开导致的布局跳动 */
-@supports (height: 100dvh) {
-  .h-screen {
-    height: 100dvh;
-  }
-  .min-h-screen {
-    min-height: 100dvh;
-  }
-}
-
-/* 解决移动端100vh问题 */
-@supports (-webkit-touch-callout: none) {
-  .h-screen {
-    height: -webkit-fill-available;
-  }
-  
-  .min-h-screen {
-    min-height: -webkit-fill-available;
-  }
-}
-
-/* 移动端滚动优化 */
-@media (max-width: 768px) {
-  * {
-    -webkit-overflow-scrolling: touch;
-  }
-  
-  body {
-    overscroll-behavior-y: none;
-  }
-}
-
-
-/* 安全区域变量与工具类（适配刘海/底部手势条） */
+/* 移动端页面随地址栏伸缩，内容和底栏分别避开系统手势区域。 */
 :root {
   --safe-area-top: env(safe-area-inset-top, 0px);
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-left: env(safe-area-inset-left, 0px);
+  --safe-area-right: env(safe-area-inset-right, 0px);
 }
 
-.safe-top {
-  padding-top: var(--safe-area-top);
+@supports (height: 100dvh) {
+  .h-screen { height: 100dvh; }
+  .min-h-screen { min-height: 100dvh; }
 }
 
-.safe-bottom {
+.mobile-shell, .mobile-tabs {
+  padding-left: var(--safe-area-left);
+  padding-right: var(--safe-area-right);
   padding-bottom: var(--safe-area-bottom);
 }
 
+.safe-top, .mobile-header {
+  padding-top: var(--safe-area-top);
+}
+
+.mobile-header {
+  min-height: calc(3.5rem + var(--safe-area-top));
+}
+
+.mobile-tabs {
+  padding-inline: max(0.5rem, var(--safe-area-left)) max(0.5rem, var(--safe-area-right));
+}
+
+@media (max-width: 1023px), (pointer: coarse) {
+  /* 避免 iOS 聚焦表单时自动放大。 */
+  input:not([type="checkbox"]):not([type="radio"]), textarea {
+    font-size: 16px;
+  }
+
+  .mobile-shell main button,
+  [role="dialog"] footer button {
+    min-height: 44px;
+  }
+
+  [role="dialog"][data-open] {
+    margin-block: calc(0.75rem + var(--safe-area-top)) calc(0.75rem + var(--safe-area-bottom));
+    margin-inline: calc(0.5rem + var(--safe-area-left)) calc(0.5rem + var(--safe-area-right));
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  [role="dialog"] > :is(header, div[id], footer) {
+    padding-inline: 1rem;
+  }
+
+  [role="dialog"] > header {
+    padding-right: 2.75rem;
+  }
+
+  [role="dialog"] [data-slot="selector-button"] {
+    margin-inline: 0;
+  }
+
+  [role="dialog"] > footer {
+    flex-wrap: wrap;
+  }
+}
+
+/* 保留表格的键盘导航和同一套权限操作，小屏按隧道纵向阅读。 */
+@media (max-width: 1023px) {
+  .tunnel-permissions :is(table, tbody, tr) {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .tunnel-permissions thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .tunnel-permissions tbody tr {
+    padding-block: 0.5rem;
+    border-top: 1px solid hsl(var(--heroui-divider) / 0.25);
+  }
+
+  .tunnel-permissions td[data-label] {
+    display: grid;
+    grid-template-columns: 4.5rem minmax(0, 1fr);
+    align-items: center;
+    padding: 0.375rem 0;
+    white-space: normal;
+  }
+
+  .tunnel-permissions td[data-label]::after {
+    order: -1;
+    content: attr(data-label);
+    color: hsl(var(--heroui-default-500));
+    font-size: 0.75rem;
+  }
+
+  .tunnel-permissions td > [data-slot="base"] {
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+  }
+
+  .tunnel-permissions td button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 
 /* 验证码弹层动画 */
 .captcha-modal-enter {

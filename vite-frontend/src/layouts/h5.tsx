@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 
+import { isAdmin } from '@/utils/auth';
 import { Logo } from '@/components/icons';
 import { siteConfig } from '@/config/site';
 
@@ -20,7 +21,7 @@ export default function H5Layout({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const [isAdmin, setIsAdmin] = useState(false);
+  const admin = isAdmin();
 
   // Tabbar配置
   const tabItems: TabItem[] = [
@@ -73,29 +74,9 @@ export default function H5Layout({
     }
   ];
 
-  useEffect(() => {
-
-    // 兼容处理：如果没有admin字段，根据role_id判断（0为管理员）
-    let adminFlag = localStorage.getItem('admin') === 'true';
-    if (localStorage.getItem('admin') === null) {
-      const roleId = parseInt(localStorage.getItem('role_id') || '1', 10);
-      adminFlag = roleId === 0;
-      // 补充设置admin字段，避免下次再次判断
-      localStorage.setItem('admin', adminFlag.toString());
-    }
-    
-
-    setIsAdmin(adminFlag);
-  }, []);
-
-  // Tab点击处理
-  const handleTabClick = (path: string) => {
-    navigate(path);
-  };
-
   // 过滤tab项（根据权限）
   const filteredTabItems = tabItems.filter(item => 
-    !item.adminOnly || isAdmin
+    !item.adminOnly || admin
   );
 
   // 路由切换时回到页面顶部，避免上一页的滚动位置遗留
@@ -110,36 +91,32 @@ export default function H5Layout({
   }, [location.pathname]);
 
   return (
-    <div className="flex flex-col min-h-screen bg-gray-100 dark:bg-black">
+    <div className="mobile-shell flex flex-col min-h-screen bg-gray-100 dark:bg-black">
       {/* 顶部导航栏 */}
-      <header className="bg-white dark:bg-black shadow-sm border-b border-gray-200 dark:border-gray-600 h-14 safe-top flex-shrink-0 flex items-center justify-between px-4 relative z-10">
-        <div className="flex items-center gap-2">
+      <header className="bg-white dark:bg-black shadow-sm border-b border-gray-200 dark:border-gray-600 mobile-header flex-shrink-0 flex items-center justify-between px-4 relative z-10">
+        <div className="flex min-w-0 items-center gap-2">
           <Logo size={20} />
-          <h1 className="text-sm font-bold text-foreground">{siteConfig.name}</h1>
-        </div>
-
-        <div className="flex items-center gap-2">
+          <h1 className="truncate text-sm font-bold text-foreground">{siteConfig.name}</h1>
         </div>
       </header>
 
       {/* 主内容区域 */}
-      <main className="flex-1 bg-gray-100 dark:bg-black">
+      <main className="min-w-0 flex-1 pb-16 bg-gray-100 dark:bg-black">
         {children}
       </main>
 
-      {/* 用于给固定 Tabbar 腾出空间的占位元素 */}
-      <div aria-hidden className="h-16 safe-bottom" />
-
       {/* 底部Tabbar */}
-      <nav className="bg-white dark:bg-black border-t border-gray-200 dark:border-gray-600 h-16 safe-bottom flex-shrink-0 flex items-center justify-around px-2 fixed bottom-0 left-0 right-0 z-30">
+      <nav aria-label="主导航" className="mobile-tabs bg-white dark:bg-black border-t border-gray-200 dark:border-gray-600 flex-shrink-0 flex items-center justify-around px-2 fixed bottom-0 left-0 right-0 z-30">
         {filteredTabItems.map((item) => {
           const isActive = location.pathname === item.path;
           return (
             <button
               key={item.path}
-              onClick={() => handleTabClick(item.path)}
+              type="button"
+              aria-current={isActive ? 'page' : undefined}
+              onClick={() => navigate(item.path)}
               className={`
-                flex flex-col items-center justify-center flex-1 h-full
+                flex flex-col items-center justify-center flex-1 h-16
                 transition-colors duration-200 min-h-[44px]
                 ${isActive 
                   ? 'text-primary-600 dark:text-primary-400' 

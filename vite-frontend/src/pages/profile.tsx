@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Card, CardBody } from "@heroui/card";
 import { Button } from "@heroui/button";
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure } from "@heroui/modal";
 import { Input } from "@heroui/input";
 import { toast } from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
+import { isAdmin as checkAdmin } from '@/utils/auth';
 import { isWebViewFunc } from '@/utils/panel';
 import { siteConfig } from '@/config/site';
 import { updatePassword } from '@/api';
@@ -28,8 +29,8 @@ interface MenuItem {
 export default function ProfilePage() {
   const navigate = useNavigate();
   const { isOpen, onOpen, onOpenChange } = useDisclosure();
-  const [username, setUsername] = useState('');
-  const [isAdmin, setIsAdmin] = useState(false);
+  const username = localStorage.getItem('name') || 'Admin';
+  const isAdmin = checkAdmin();
   const [passwordLoading, setPasswordLoading] = useState(false);
   const [passwordForm, setPasswordForm] = useState<PasswordForm>({
     newUsername: '',
@@ -38,25 +39,19 @@ export default function ProfilePage() {
     confirmPassword: ''
   });
 
-  useEffect(() => {
-    // 获取用户信息
-    const name = localStorage.getItem('name') || 'Admin';
-    
-    // 兼容处理：如果没有admin字段，根据role_id判断（0为管理员）
-    let adminFlag = localStorage.getItem('admin') === 'true';
-    if (localStorage.getItem('admin') === null) {
-      const roleId = parseInt(localStorage.getItem('role_id') || '1', 10);
-      adminFlag = roleId === 0;
-      // 补充设置admin字段，避免下次再次判断
-      localStorage.setItem('admin', adminFlag.toString());
-    }
-    
-    setUsername(name);
-    setIsAdmin(adminFlag);
-  }, []);
-
   // 管理员菜单项
   const adminMenuItems: MenuItem[] = [
+    {
+      path: '/flow-ranking',
+      label: '流量排行',
+      icon: (
+        <svg aria-hidden="true" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" viewBox="0 0 24 24">
+          <path d="M5 19v-5m7 5V5m7 14V9" />
+        </svg>
+      ),
+      color: 'bg-teal-100 dark:bg-teal-500/20 text-teal-700 dark:text-teal-400',
+      description: '查看端口流量排行'
+    },
     {
       path: '/limit',
       label: '限速管理',
@@ -160,9 +155,9 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="px-3 lg:px-6 py-8 flex flex-col h-full">
+    <div className="px-3 lg:px-6 py-4 lg:py-8 flex flex-col">
 
-      <div className="space-y-6 flex-1">
+      <div className="space-y-4 sm:space-y-6">
         {/* 用户信息卡片 */}
         <Card className="border border-gray-200 dark:border-default-200 shadow-md hover:shadow-lg transition-shadow">
           <CardBody className="p-4">
@@ -172,7 +167,7 @@ export default function ProfilePage() {
                   <path fillRule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clipRule="evenodd" />
                 </svg>
               </div>
-              <div className="flex-1">
+              <div className="min-w-0 flex-1 break-all">
                 <h3 className="text-base font-medium text-foreground">{username}</h3>
                 <div className="flex items-center space-x-2 mt-1">
                   <span className={`px-2 py-1 rounded-md text-xs font-medium ${
@@ -194,13 +189,13 @@ export default function ProfilePage() {
         {/* 功能网格 */}
         <Card className="border border-gray-200 dark:border-default-200 shadow-md hover:shadow-lg transition-shadow">
           <CardBody className="p-4">
-            <div className="grid grid-cols-3 gap-3">
+            <div className={isAdmin ? "grid grid-cols-3 gap-2 sm:gap-3" : "grid grid-cols-2 gap-3"}>
               {/* 管理员功能 */}
               {isAdmin && adminMenuItems.map((item) => (
                 <button
                   key={item.path}
                   onClick={() => navigate(item.path)}
-                  className="flex flex-col items-center p-3 rounded-2xl bg-gray-50 dark:bg-default-100 hover:bg-gray-100 dark:hover:bg-default-200 transition-colors duration-200"
+                  className="flex flex-col items-center px-1 py-3 sm:px-3 rounded-2xl bg-gray-50 dark:bg-default-100 hover:bg-gray-100 dark:hover:bg-default-200 transition-colors duration-200"
                 >
                   <div className={`w-10 h-10 ${item.color} rounded-full flex items-center justify-center mb-2`}>
                     {item.icon}
@@ -212,7 +207,7 @@ export default function ProfilePage() {
               {/* 修改密码 */}
               <button
                 onClick={onOpen}
-                className="flex flex-col items-center p-3 rounded-2xl bg-gray-50 dark:bg-default-100 hover:bg-gray-100 dark:hover:bg-default-200 transition-colors duration-200"
+                className="flex flex-col items-center px-1 py-3 sm:px-3 rounded-2xl bg-gray-50 dark:bg-default-100 hover:bg-gray-100 dark:hover:bg-default-200 transition-colors duration-200"
               >
                 <div className="w-10 h-10 bg-blue-100 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400 rounded-full flex items-center justify-center mb-2">
                   <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
@@ -225,7 +220,7 @@ export default function ProfilePage() {
               {/* 退出登录 */}
               <button
                 onClick={handleLogout}
-                className="flex flex-col items-center p-3 rounded-2xl bg-gray-50 dark:bg-default-100 hover:bg-gray-100 dark:hover:bg-default-200 transition-colors duration-200"
+                className="flex flex-col items-center px-1 py-3 sm:px-3 rounded-2xl bg-gray-50 dark:bg-default-100 hover:bg-gray-100 dark:hover:bg-default-200 transition-colors duration-200"
               >
                 <div className="w-10 h-10 bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-400 rounded-full flex items-center justify-center mb-2">
                   <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
@@ -238,28 +233,21 @@ export default function ProfilePage() {
           </CardBody>
         </Card>
 
-        <div className="fixed inset-x-0 bottom-20 text-center py-4">
-               <p className="text-xs text-gray-400 dark:text-gray-500">
-                 Powered by{' '}
-                 <a 
-                   href="https://github.com/bqlpfy/flux-panel" 
-                   target="_blank" 
-                   rel="noopener noreferrer"
-                   className="text-gray-500 dark:text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
-                 >
-                   flux-panel
-                 </a>
-               </p>
-               <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
-                 v{ isWebViewFunc() ? siteConfig.app_version : siteConfig.version}
-               </p>
-             </div>
-
+        <footer className="text-center text-xs text-gray-400 dark:text-gray-500 py-4">
+          <p>
+            Powered by{' '}
+            <a
+              href="https://github.com/bqlpfy/flux-panel"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-gray-500 dark:text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
+            >
+              flux-panel
+            </a>
+          </p>
+          <p className="mt-1">v{isWebViewFunc() ? siteConfig.app_version : siteConfig.version}</p>
+        </footer>
       </div>
-
-
-      
-
 
       {/* 修改密码弹窗 */}
       <Modal 

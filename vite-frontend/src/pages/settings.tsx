@@ -51,13 +51,14 @@ export const SettingsPage = () => {
   }, []);
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-black">
+    <div className="mobile-shell safe-top min-h-screen bg-gray-50 dark:bg-black">
       {/* 顶部导航 */}
       <div className="bg-white dark:bg-black border-b border-gray-200 dark:border-gray-700">
         <div className="max-w-4xl mx-auto px-4 py-4">
           <div className="flex items-center gap-3">
             <Button
               isIconOnly
+              aria-label="返回登录"
               variant="light"
               isDisabled={busy}
               onClick={() => navigate('/', { replace: true })}
@@ -77,7 +78,7 @@ export const SettingsPage = () => {
         <div className="space-y-6">
           {/* 添加新地址 */}
           <Card className="border border-gray-200 dark:border-gray-700">
-            <CardBody className="p-6">
+            <CardBody className="p-4 sm:p-6">
               <h2 className="text-lg font-medium text-gray-900 dark:text-white mb-4">添加新面板地址</h2>
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -105,7 +106,7 @@ export const SettingsPage = () => {
 
           {/* 地址列表 */}
           <Card className="border border-gray-200 dark:border-gray-700">
-            <CardBody className="p-6">
+            <CardBody className="p-4 sm:p-6">
               <h2 className="text-lg font-medium text-gray-900 dark:text-white mb-4">已保存的面板地址</h2>
               {panelAddresses.length === 0 ? (
                 <p className="text-gray-500 dark:text-gray-400 text-center py-8">暂无保存的面板地址</p>
@@ -113,19 +114,19 @@ export const SettingsPage = () => {
                 <div className="space-y-3">
                   {panelAddresses.map((panel, index) => (
                     <div key={index} className="border border-gray-200 dark:border-gray-600 rounded-lg p-4">
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                           <div className="flex items-center gap-2">
                             <span className="font-medium text-gray-900 dark:text-white">{panel.name}</span>
                             {panel.inx && normalizePanelAddress(panel.address) && (
-                              <span className="px-2 py-1 bg-green-100 dark:bg-green-500/20 text-green-700 dark:text-green-300 text-xs rounded">
+                              <span className="shrink-0 px-2 py-1 bg-green-100 dark:bg-green-500/20 text-green-700 dark:text-green-300 text-xs rounded">
                                 当前
                               </span>
                             )}
                           </div>
                           <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{normalizePanelAddress(panel.address) ?? '旧地址不可用，请添加 HTTPS 地址并重新选择'}</p>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center justify-end gap-2 [&>button]:min-h-11">
                           {!panel.inx && normalizePanelAddress(panel.address) && (
                             <Button
                               size="sm"

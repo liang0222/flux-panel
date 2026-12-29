@@ -259,11 +259,11 @@ export default function IndexPage() {
 
   return (
     <DefaultLayout>
-      <section className="flex flex-col items-center justify-center gap-4 py-4 sm:py-8 md:py-10 pb-20 min-h-[calc(100dvh-120px)] sm:min-h-[calc(100dvh-200px)]">
-        <div className="w-full max-w-md px-4 sm:px-0">
+      <section className="flex flex-col items-center justify-center gap-4 py-4 sm:py-8 md:py-10 lg:pb-20 min-h-[calc(100dvh-120px)] sm:min-h-[calc(100dvh-200px)]">
+        <div className="w-full max-w-md">
           <Card className="w-full">
             <CardHeader className="pb-0 pt-6 px-6 flex-col items-center">
-              <h1 className={title({ size: "sm" })}>登陆</h1>
+              <h1 className={title({ size: "sm" })}>登录</h1>
               <p className="text-small text-default-500 mt-2">请输入您的账号信息</p>
             </CardHeader>
             <CardBody className="px-6 py-6">
@@ -309,34 +309,28 @@ export default function IndexPage() {
         </div>
 
 
-      {/* 版权信息 - 固定在底部，不占据布局空间 */}
-      
-               <div className="fixed inset-x-0 bottom-4 text-center py-4">
-               <p className="text-xs text-gray-400 dark:text-gray-500">
-                 Powered by{' '}
-                 <a 
-                   href="https://github.com/bqlpfy/flux-panel" 
-                   target="_blank" 
-                   rel="noopener noreferrer"
-                   className="text-gray-500 dark:text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
-                 >
-                   flux-panel
-                 </a>
-               </p>
-               <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
-                 v{ isWebView ? siteConfig.app_version : siteConfig.version}
-               </p>
-             </div>
-      
-   
+        <footer className="text-center text-xs text-gray-400 dark:text-gray-500 py-4 lg:fixed lg:inset-x-0 lg:bottom-4">
+          <p>
+            Powered by{' '}
+            <a
+              href="https://github.com/bqlpfy/flux-panel"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-gray-500 dark:text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
+            >
+              flux-panel
+            </a>
+          </p>
+          <p className="mt-1">v{isWebView ? siteConfig.app_version : siteConfig.version}</p>
+        </footer>
 
         {/* 验证码弹层 */}
         {showCaptcha && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center">
+          <div className="fixed inset-0 z-50 flex overflow-auto">
             {/* 背景遮罩层 - 模糊效果，暗黑模式下更深 */}
             <div className="absolute inset-0 bg-black/60 dark:bg-black/80 backdrop-blur-sm captcha-backdrop-enter" />
            {/* 验证码容器 */}
-           <div className="mb-4">
+           <div className="relative m-auto p-2">
                 <div 
                   id="captcha-container" 
                   ref={captchaContainerRef}

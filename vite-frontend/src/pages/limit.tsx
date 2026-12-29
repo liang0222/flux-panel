@@ -223,21 +223,13 @@ export default function LimitPage() {
 
   return (
     
-      <div className="px-3 lg:px-6 py-8">
+      <div className="px-3 py-4 lg:px-6 lg:py-8">
         {/* 页面头部 */}
-        <div className="flex items-center justify-between mb-6">
-        <div className="flex-1">
-        </div>
-
-        <Button
-              size="sm"
-              variant="flat"
-              color="primary"
-              onPress={handleAdd}
-             
-            >
-              新增
-            </Button>
+        <div className="flex items-center justify-between mb-4 lg:mb-6">
+          <h1 className="text-xl font-semibold lg:hidden">限速管理</h1>
+          <Button size="sm" variant="flat" color="primary" onPress={handleAdd}>
+            新增
+          </Button>
         </div>
 
         {/* 统一卡片网格 */}
@@ -247,8 +239,8 @@ export default function LimitPage() {
               <Card key={rule.id} className="shadow-sm border border-gray-200 dark:border-gray-700">
                 <CardHeader className="pb-3">
                   <div className="flex justify-between items-start w-full">
-                    <div>
-                      <h3 className="font-semibold text-foreground">{rule.name}</h3>
+                    <div className="min-w-0 mr-2">
+                      <h3 className="font-semibold text-foreground [overflow-wrap:anywhere]">{rule.name}</h3>
                     </div>
                     <Chip 
                       color={rule.status === 1 ? "success" : "danger"} 
@@ -268,9 +260,9 @@ export default function LimitPage() {
                       </Chip>
                     </div>
                     <div className="flex justify-between items-center">
-                      <span className="text-small text-default-600">绑定隧道</span>
+                      <span className="text-small text-default-600 shrink-0 mr-2">绑定隧道</span>
                       {rule.tunnelName ? (
-                        <Chip color="primary" variant="flat" size="sm">
+                        <Chip color="primary" variant="flat" size="sm" className="min-w-0 h-auto py-1 whitespace-normal [overflow-wrap:anywhere]">
                           {rule.tunnelName}
                         </Chip>
                       ) : (

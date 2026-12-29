@@ -129,20 +129,6 @@ export default function ForwardPage() {
   const [forwards, setForwards] = useState<Forward[]>([]);
   const [tunnels, setTunnels] = useState<Tunnel[]>([]);
   
-  // 检测是否为移动端
-  const [isMobile, setIsMobile] = useState(false);
-  
-  useEffect(() => {
-    const checkMobile = () => {
-      setIsMobile(window.innerWidth < 768);
-    };
-    
-    checkMobile();
-    window.addEventListener('resize', checkMobile);
-    
-    return () => window.removeEventListener('resize', checkMobile);
-  }, []);
-  
   // 显示模式状态 - 从localStorage读取，默认为平铺显示
   const [viewMode, setViewMode] = useState<'grouped' | 'direct'>(() => {
     try {
@@ -1227,13 +1213,9 @@ export default function ForwardPage() {
             <div className="flex items-center gap-1.5 ml-2">
               {viewMode === 'direct' && (
                 <div 
-                  className={`cursor-grab active:cursor-grabbing p-2 text-default-400 hover:text-default-600 transition-colors touch-manipulation ${
-                    isMobile 
-                      ? 'opacity-100' // 移动端始终显示
-                      : 'opacity-0 group-hover:opacity-100 sm:opacity-0 sm:group-hover:opacity-100'
-                  }`}
+                  className="cursor-grab active:cursor-grabbing p-2 text-default-400 hover:text-default-600 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 [@media(pointer:coarse)]:opacity-100"
                   {...listeners}
-                  title={isMobile ? "长按拖拽排序" : "拖拽排序"}
+                  title="拖拽排序"
                   style={{ touchAction: 'none' }}
                 >
                   <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
@@ -1243,6 +1225,7 @@ export default function ForwardPage() {
               )}
               <Switch
                 size="sm"
+                aria-label={forward.name + " 服务开关"}
                 isSelected={forward.serviceRunning}
                 onValueChange={() => handleServiceToggle(forward)}
                 isDisabled={forward.status !== 1 && forward.status !== 0}
@@ -1279,7 +1262,7 @@ export default function ForwardPage() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 min-w-0 flex-1">
                     <span className="text-xs font-medium text-default-600 flex-shrink-0">入口:</span>
-                    <code className="text-xs font-mono text-foreground truncate min-w-0">
+                    <code className="text-xs font-mono text-foreground break-all lg:truncate min-w-0">
                       {formatInAddress(forward.inIp, forward.inPort)}
                     </code>
                   </div>
@@ -1307,7 +1290,7 @@ export default function ForwardPage() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 min-w-0 flex-1">
                     <span className="text-xs font-medium text-default-600 flex-shrink-0">目标:</span>
-                    <code className="text-xs font-mono text-foreground truncate min-w-0">
+                    <code className="text-xs font-mono text-foreground break-all lg:truncate min-w-0">
                       {formatRemoteAddress(forward.remoteAddr)}
                     </code>
                   </div>
@@ -1321,7 +1304,7 @@ export default function ForwardPage() {
             </div>
 
             {/* 统计信息 */}
-            <div className="flex items-center justify-between pt-2 border-t border-divider">
+            <div className="flex flex-wrap gap-y-1 items-center justify-between pt-2 border-t border-divider">
               <Chip color={strategyDisplay.color as any} variant="flat" size="sm" className="text-xs">
                 {strategyDisplay.text}
               </Chip>
@@ -1343,7 +1326,7 @@ export default function ForwardPage() {
               variant="flat"
               color="primary"
               onPress={() => handleEdit(forward)}
-              className="flex-1 min-h-8"
+              className="min-w-0 flex-1 min-h-8 px-1 sm:px-3"
               startContent={
                 <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">
                   <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
@@ -1357,7 +1340,7 @@ export default function ForwardPage() {
               variant="flat"
               color="warning"
               onPress={() => handleDiagnose(forward)}
-              className="flex-1 min-h-8"
+              className="min-w-0 flex-1 min-h-8 px-1 sm:px-3"
               startContent={
                 <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">
                   <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
@@ -1371,7 +1354,7 @@ export default function ForwardPage() {
               variant="flat"
               color="danger"
               onPress={() => handleDelete(forward)}
-              className="flex-1 min-h-8"
+              className="min-w-0 flex-1 min-h-8 px-1 sm:px-3"
               startContent={
                 <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">
                   <path fillRule="evenodd" d="M9 2a1 1 0 000 2h2a1 1 0 100-2H9z" clipRule="evenodd" />
@@ -1404,12 +1387,10 @@ export default function ForwardPage() {
 
   return (
     
-      <div className="px-3 lg:px-6 py-8">
+      <div className="px-3 py-4 lg:px-6 lg:py-8">
         {/* 页面头部 */}
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex-1">
-          </div>
-          <div className="flex items-center gap-3">
+        <div className="mb-4 sm:mb-6 sm:flex sm:justify-end">
+          <div className="grid grid-cols-[44px_repeat(3,minmax(0,1fr))] gap-2 sm:flex sm:items-center sm:gap-3">
             {/* 显示模式切换按钮 */}
             <Button
               size="sm"
@@ -1417,7 +1398,8 @@ export default function ForwardPage() {
               color="default"
               onPress={handleViewModeChange}
               isIconOnly
-              className="text-sm"
+              className="w-11 sm:w-8"
+              aria-label={viewMode === 'grouped' ? '切换到直接显示' : '切换到分类显示'}
               title={viewMode === 'grouped' ? '切换到直接显示' : '切换到分类显示'}
             >
               {viewMode === 'grouped' ? (
@@ -1522,9 +1504,10 @@ export default function ForwardPage() {
                               </div>
                             </div>
                           }
-                          className="shadow-none border border-divider"
+                          className="shadow-none border border-divider px-2 sm:px-4"
+                          classNames={{ heading: "min-w-0", titleWrapper: "min-w-0" }}
                         >
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4 p-4">
+                          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3 sm:gap-4 sm:p-2 lg:p-4">
                             {tunnelGroup.forwards.map((forward) => renderForwardCard(forward, undefined))}
                           </div>
                         </AccordionItem>
@@ -1771,7 +1754,7 @@ export default function ForwardPage() {
               <div className="space-y-2 max-h-60 overflow-y-auto">
                 {addressList.map((item) => (
                   <div key={item.id} className="flex justify-between items-center p-3 border border-default-200 dark:border-default-100 rounded-lg">
-                    <code className="text-sm flex-1 mr-3 text-foreground">{item.address}</code>
+                    <code className="text-sm min-w-0 flex-1 break-all mr-3 text-foreground">{item.address}</code>
                     <Button
                       size="sm"
                       variant="light"
@@ -1891,7 +1874,7 @@ export default function ForwardPage() {
                       value={exportData}
                       readOnly
                       variant="bordered"
-                      minRows={10}
+                      minRows={6}
                       maxRows={20}
                       className="font-mono text-sm"
                       classNames={{
@@ -1988,7 +1971,7 @@ export default function ForwardPage() {
                     onChange={(e) => setImportData(e.target.value)}
                     isDisabled={importLoading}
                     variant="flat"
-                    minRows={8}
+                    minRows={5}
                     maxRows={12}
                     classNames={{
                       input: "font-mono text-sm"
@@ -2036,13 +2019,13 @@ export default function ForwardPage() {
                             )}
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-2 mb-0.5">
-                                <span className={`text-xs font-medium ${
+                                <span className={`shrink-0 text-xs font-medium ${
                                   result.success ? 'text-success-700 dark:text-success-300' : 'text-danger-700 dark:text-danger-300'
                                 }`}>
                                   {result.success ? '成功' : '失败'}
                                 </span>
                                 <span className="text-xs text-default-500">|</span>
-                                <code className="text-xs font-mono text-default-600 truncate">{result.line}</code>
+                                <code className="text-xs font-mono text-default-600 break-all sm:truncate">{result.line}</code>
                               </div>
                               <div className={`text-xs ${
                                 result.success ? 'text-success-600 dark:text-success-400' : 'text-danger-600 dark:text-danger-400'

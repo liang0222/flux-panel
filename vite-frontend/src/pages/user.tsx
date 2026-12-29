@@ -528,12 +528,10 @@ export default function UserPage() {
 
   return (
     
-      <div className="px-3 lg:px-6 py-8">
+      <div className="px-3 py-4 lg:px-6 lg:py-8">
       {/* 页面头部 */}
       <div className="flex flex-col gap-4 mb-6">
-        <div className="flex items-center gap-3">
-        </div>
-        
+        <h1 className="text-xl font-semibold lg:hidden">用户管理</h1>
         <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
           <div className="flex items-center gap-3 flex-1 max-w-md">
             <Input
@@ -550,11 +548,12 @@ export default function UserPage() {
               }}
             />
             <Button
+              aria-label="搜索用户"
               onClick={handleSearch}
               variant="solid"
               color="primary"
               isIconOnly
-              className="min-h-10 w-10"
+              className="min-h-11 w-11"
             >
               <SearchIcon className="w-4 h-4" />
             </Button>
@@ -988,8 +987,9 @@ export default function UserPage() {
                 <h3 className="text-lg font-semibold mb-4">已有权限</h3>
                 <Table
                   aria-label="用户隧道权限列表"
+                  className="tunnel-permissions"
                   classNames={{
-                    wrapper: "shadow-none",
+                    wrapper: "shadow-none max-lg:p-0",
                     th: "bg-gray-50 dark:bg-gray-800 text-gray-700 dark:text-gray-300 font-medium"
                   }}
                 >
@@ -1011,8 +1011,8 @@ export default function UserPage() {
                   >
                     {(userTunnel) => (
                       <TableRow key={userTunnel.id}>
-                        <TableCell>{userTunnel.tunnelName}</TableCell>
-                        <TableCell>
+                        <TableCell data-label="隧道名称">{userTunnel.tunnelName}</TableCell>
+                        <TableCell data-label="流量统计">
                           <div className="flex flex-col gap-1">
                             <div className="flex justify-between text-small">
                               <span className="text-gray-600">限制:</span>
@@ -1026,8 +1026,8 @@ export default function UserPage() {
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell>{userTunnel.num}</TableCell>
-                        <TableCell>
+                        <TableCell data-label="转发数量">{userTunnel.num}</TableCell>
+                        <TableCell data-label="状态">
                           <Chip
                             color={userTunnel.status === 1 ? 'success' : 'danger'}
                             size="sm"
@@ -1036,7 +1036,7 @@ export default function UserPage() {
                             {userTunnel.status === 1 ? '正常' : '禁用'}
                           </Chip>
                         </TableCell>
-                        <TableCell>
+                        <TableCell data-label="限速规则">
                           <Chip
                             color={userTunnel.speedLimitName ? 'warning' : 'success'}
                             size="sm"
@@ -1045,15 +1045,16 @@ export default function UserPage() {
                             {userTunnel.speedLimitName || '不限速'}
                           </Chip>
                         </TableCell>
-                        <TableCell>{userTunnel.flowResetTime === 0 ? '不重置' : `每月${userTunnel.flowResetTime}号`}</TableCell>
-                        <TableCell>{formatDate(userTunnel.expTime)}</TableCell>
-                        <TableCell>
+                        <TableCell data-label="重置时间">{userTunnel.flowResetTime === 0 ? '不重置' : `每月${userTunnel.flowResetTime}号`}</TableCell>
+                        <TableCell data-label="到期时间">{formatDate(userTunnel.expTime)}</TableCell>
+                        <TableCell data-label="操作">
                           <div className="flex items-center gap-2">
                             <Button
                               size="sm"
                               variant="flat"
                               color="primary"
                               isIconOnly
+                              aria-label="编辑权限"
                               onClick={() => handleEditTunnel(userTunnel)}
                             >
                               <EditIcon className="w-4 h-4" />
@@ -1063,6 +1064,7 @@ export default function UserPage() {
                               variant="flat"
                               color="warning"
                               isIconOnly
+                              aria-label="重置流量"
                               onClick={() => handleResetTunnelFlow(userTunnel)}
                               title="重置流量"
                             >
@@ -1075,6 +1077,7 @@ export default function UserPage() {
                               variant="flat"
                               color="danger"
                               isIconOnly
+                              aria-label="移除权限"
                               onClick={() => handleRemoveTunnel(userTunnel)}
                             >
                               <DeleteIcon className="w-4 h-4" />

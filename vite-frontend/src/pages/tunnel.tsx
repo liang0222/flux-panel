@@ -496,22 +496,13 @@ export default function TunnelPage() {
 
   return (
     
-      <div className="px-3 lg:px-6 py-8">
+      <div className="px-3 py-4 lg:px-6 lg:py-8">
         {/* 页面头部 */}
-        <div className="flex items-center justify-between mb-6">
-        <div className="flex-1">
-        </div>
-
-        <Button
-              size="sm"
-              variant="flat"
-              color="primary"
-              onPress={handleAdd}
-             
-            >
-              新增
-            </Button>
-     
+        <div className="flex items-center justify-between mb-4 lg:mb-6">
+          <h1 className="text-xl font-semibold lg:hidden">隧道管理</h1>
+          <Button size="sm" variant="flat" color="primary" onPress={handleAdd}>
+            新增
+          </Button>
         </div>
 
         {/* 隧道卡片网格 */}

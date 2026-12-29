@@ -993,7 +993,7 @@ export default function DashboardPage() {
                      <div key={tunnel.id} className="border border-gray-200 dark:border-default-100 rounded-lg p-3 lg:p-4 hover:shadow-md transition-shadow">
                        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-3">
                          <div>
-                           <h3 className="font-semibold text-foreground">{tunnel.tunnelName} ID: {tunnel.id}</h3>
+                           <h3 className="font-semibold text-foreground [overflow-wrap:anywhere]">{tunnel.tunnelName} ID: {tunnel.id}</h3>
                            <div className="flex flex-wrap items-center gap-2 mt-1">
                              <span className={`px-2 py-1 rounded-md text-xs font-medium ${tunnel.tunnelFlow === 1 ? 'bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300' : 'bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-300'}`}>
                                {tunnel.tunnelFlow === 1 ? '单向计费' : '双向计费'}
@@ -1069,8 +1069,8 @@ export default function DashboardPage() {
                  {forwardGroups.map((group) => (
                    <div key={group.tunnelId} className="border border-gray-200 dark:border-default-100 rounded-lg p-3 lg:p-4">
                      <div className="flex items-center justify-between mb-3">
-                       <h3 className="font-semibold text-foreground">{group.tunnelName}</h3>
-                       <span className="px-2 py-1 bg-primary-100 dark:bg-primary-500/20 text-primary-700 dark:text-primary-300 rounded-md text-sm">
+                       <h3 className="min-w-0 mr-2 font-semibold text-foreground [overflow-wrap:anywhere]">{group.tunnelName}</h3>
+                       <span className="shrink-0 px-2 py-1 bg-primary-100 dark:bg-primary-500/20 text-primary-700 dark:text-primary-300 rounded-md text-sm">
                          {group.forwards.length} 个转发
                        </span>
                      </div>
@@ -1085,7 +1085,7 @@ export default function DashboardPage() {
                                 <button
                                   type="button"
                                   disabled={!hasMultipleIps(forward.inIp)}
-                                  className={`block w-full text-left px-2 py-1 bg-green-100 dark:bg-green-500/20 text-green-700 dark:text-green-300 rounded font-mono text-xs truncate ${hasMultipleIps(forward.inIp) ? 'cursor-pointer hover:bg-green-200 dark:hover:bg-green-500/30' : ''}`}
+                                  className={`block w-full text-left px-2 py-1 bg-green-100 dark:bg-green-500/20 text-green-700 dark:text-green-300 rounded font-mono text-xs break-all lg:truncate ${hasMultipleIps(forward.inIp) ? 'cursor-pointer hover:bg-green-200 dark:hover:bg-green-500/30' : ''}`}
                                   onClick={() => hasMultipleIps(forward.inIp) && showAddressModal(forward.inIp, forward.inPort, '入口地址')}
                                   onKeyDown={(e) => {
                                     if (!hasMultipleIps(forward.inIp)) return;
@@ -1102,7 +1102,7 @@ export default function DashboardPage() {
                                 <button
                                   type="button"
                                   disabled={!hasMultipleRemoteAddresses(forward.remoteAddr)}
-                                  className={`block w-full text-left px-2 py-1 bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 rounded font-mono text-xs truncate ${hasMultipleRemoteAddresses(forward.remoteAddr) ? 'cursor-pointer hover:bg-blue-200 dark:hover:bg-blue-500/30' : ''}`}
+                                  className={`block w-full text-left px-2 py-1 bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 rounded font-mono text-xs break-all lg:truncate ${hasMultipleRemoteAddresses(forward.remoteAddr) ? 'cursor-pointer hover:bg-blue-200 dark:hover:bg-blue-500/30' : ''}`}
                                   onClick={() => hasMultipleRemoteAddresses(forward.remoteAddr) && showRemoteAddressModal(forward.remoteAddr, '出口地址')}
                                   onKeyDown={(e) => {
                                     if (!hasMultipleRemoteAddresses(forward.remoteAddr)) return;
@@ -1119,18 +1119,18 @@ export default function DashboardPage() {
                             </div>
                             
                             <div className="pt-2 border-t border-gray-200 dark:border-default-200">
-                              <div className="grid grid-cols-3 gap-1 text-xs">
+                              <div className="grid grid-cols-3 gap-1 text-xs [overflow-wrap:anywhere]">
                                 <div className="text-center">
                                   <div className="text-default-500 mb-1">上传</div>
-                                  <div className="font-medium text-green-600 dark:text-green-400 truncate">{formatFlow(forward.inFlow || 0)}</div>
+                                  <div className="font-medium text-green-600 dark:text-green-400 lg:truncate">{formatFlow(forward.inFlow || 0)}</div>
                                 </div>
                                 <div className="text-center">
                                   <div className="text-default-500 mb-1">下载</div>
-                                  <div className="font-medium text-orange-600 dark:text-orange-400 truncate">{formatFlow(forward.outFlow || 0)}</div>
+                                  <div className="font-medium text-orange-600 dark:text-orange-400 lg:truncate">{formatFlow(forward.outFlow || 0)}</div>
                                 </div>
                                 <div className="text-center">
                                   <div className="text-default-500 mb-1">计费</div>
-                                  <div className="font-medium text-primary truncate">{formatFlow(calculateForwardBillingFlow(forward))}</div>
+                                  <div className="font-medium text-primary lg:truncate">{formatFlow(calculateForwardBillingFlow(forward))}</div>
                                 </div>
                               </div>
                             </div>
@@ -1162,7 +1162,7 @@ export default function DashboardPage() {
               <div className="space-y-2 max-h-60 overflow-y-auto">
                 {addressList.map((item) => (
                   <div key={item.id} className="flex justify-between items-center p-3 border border-default-200 dark:border-default-100 rounded-lg">
-                    <code className="text-sm flex-1 mr-3 text-foreground">{item.address}</code>
+                    <code className="text-sm min-w-0 flex-1 break-all mr-3 text-foreground">{item.address}</code>
                     <Button
                       size="sm"
                       variant="light"
