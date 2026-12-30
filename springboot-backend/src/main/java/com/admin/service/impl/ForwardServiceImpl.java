@@ -206,7 +206,7 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             return R.err("隧道已禁用，无法创建转发");
         }
 
-        UserPermissionResult permissionResult = checkUserPermissions(currentUser, tunnel, null);
+        UserPermissionResult permissionResult = checkUserPermissions(currentUser, tunnel, true);
         if (permissionResult.isHasError()) {
             return R.err(permissionResult.getErrorMessage());
         }
@@ -603,7 +603,7 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             return R.err("隧道不存在");
         }
 
-        UserPermissionResult permissionResult = checkUserPermissions(currentUser, tunnel, null);
+        UserPermissionResult permissionResult = checkUserPermissions(currentUser, tunnel, true);
         if (permissionResult.isHasError()) {
             return R.err(permissionResult.getErrorMessage());
         }
@@ -673,7 +673,7 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             return R.err("隧道不存在");
         }
 
-        UserPermissionResult permissionResult = checkUserPermissions(currentUser, tunnel, null);
+        UserPermissionResult permissionResult = checkUserPermissions(currentUser, tunnel, false);
         if (permissionResult.isHasError()) {
             return R.err(permissionResult.getErrorMessage());
         }
@@ -705,6 +705,76 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         }
         forwardPortService.remove(new QueryWrapper<ForwardPort>().eq("forward_id", id));
         this.removeById(id);
+        return R.ok();
+    }
+
+    @Override
+    public R deleteForwardsBatch(List<Long> ids) {
+        if (ids == null || ids.isEmpty() || ids.size() > MAX_FORWARD_BATCH_SIZE) {
+            return R.err("每批请选择 1 至 " + MAX_FORWARD_BATCH_SIZE + " 条转发");
+        }
+        if (ids.stream().anyMatch(id -> id == null || id <= 0)) {
+            return R.err("转发 ID 无效");
+        }
+
+        UserInfo currentUser = getCurrentUserInfo();
+        Set<Long> requested = new LinkedHashSet<>(ids);
+        List<Forward> forwards = list(new QueryWrapper<Forward>().in("id", requested)
+                .eq(currentUser.getRoleId() != 0, "user_id", currentUser.getUserId()));
+
+        // 同一隧道上不同用户的服务名包含各自的 user_tunnel ID。
+        record Group(Integer userId, Integer tunnelId) {}
+        Map<Group, List<Forward>> groups = forwards.stream().collect(Collectors.groupingBy(
+                f -> new Group(f.getUserId(), f.getTunnelId()), LinkedHashMap::new, Collectors.toList()));
+        Map<Long, ForwardBatchDeleteResultDto> results = new LinkedHashMap<>();
+        for (Long id : requested) {
+            results.put(id, new ForwardBatchDeleteResultDto(id, false, "转发不存在或无权删除"));
+        }
+        for (List<Forward> group : groups.values()) {
+            List<Long> groupIds = group.stream().map(Forward::getId).toList();
+            R result;
+            try {
+                result = deleteForwardGroup(currentUser, group.getFirst(), groupIds);
+            } catch (RuntimeException e) {
+                log.error("批量删除转发失败，forwardIds={}", groupIds, e);
+                result = R.err("删除失败，请刷新后重试");
+            }
+            for (Long id : groupIds) {
+                results.put(id, new ForwardBatchDeleteResultDto(id, result.getCode() == 0, result.getMsg()));
+            }
+        }
+        return R.ok(List.copyOf(results.values()));
+    }
+
+    private R deleteForwardGroup(UserInfo currentUser, Forward first, List<Long> ids) {
+        Tunnel tunnel = validateTunnel(first.getTunnelId());
+        if (tunnel == null) {
+            return R.err("隧道不存在");
+        }
+        UserPermissionResult permission = checkUserPermissions(currentUser, tunnel, false);
+        if (permission.isHasError()) {
+            return R.err(permission.getErrorMessage());
+        }
+        UserTunnel userTunnel = currentUser.getRoleId() == 0
+                ? getUserTunnel(first.getUserId(), first.getTunnelId()) : permission.getUserTunnel();
+        JSONArray services = new JSONArray();
+        for (Long id : ids) {
+            String name = buildServiceName(id, first.getUserId(), userTunnel);
+            services.add(name + "_tcp");
+            services.add(name + "_udp");
+        }
+        Map<Long, JSONArray> servicesByNode = new LinkedHashMap<>();
+        for (ChainTunnel entry : chainTunnelService.list(new QueryWrapper<ChainTunnel>()
+                .eq("tunnel_id", tunnel.getId()).eq("chain_type", 1))) {
+            servicesByNode.put(entry.getNodeId(), services);
+        }
+        // 先等待所有入口确认，避免离线或超时时释放仍在使用的端口。
+        if (servicesByNode.isEmpty() || !deleteServicesByNode(servicesByNode)) {
+            return R.err("入口节点未确认删除，已保留转发和端口，请检查节点后重试");
+        }
+        if (!removeBatchRecords(ids)) {
+            return R.err("节点服务已清理，删除转发记录失败，请刷新后重试");
+        }
         return R.ok();
     }
 
@@ -1120,13 +1190,16 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         return forward;
     }
 
-    private UserPermissionResult checkUserPermissions(UserInfo currentUser, Tunnel tunnel, Long excludeForwardId) {
+    private UserPermissionResult checkUserPermissions(UserInfo currentUser, Tunnel tunnel, boolean checkQuota) {
         if (currentUser.getRoleId() == 0) {
             return UserPermissionResult.success(null, null);
         }
 
         // 获取用户信息
         User userInfo = userService.getById(currentUser.getUserId());
+        if (userInfo == null || Objects.equals(userInfo.getStatus(), 0)) {
+            return UserPermissionResult.error("用户不存在或已禁用");
+        }
         if (userInfo.getExpTime() != null && userInfo.getExpTime() <= System.currentTimeMillis()) {
             return UserPermissionResult.error("当前账号已到期");
         }
@@ -1154,16 +1227,18 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             return UserPermissionResult.error("该隧道流量已用完");
         }
 
-        // 转发数量限制检查
-        R quotaCheckResult = checkForwardQuota(currentUser.getUserId(), tunnel.getId().intValue(), userTunnel, userInfo, excludeForwardId);
-        if (quotaCheckResult.getCode() != 0) {
-            return UserPermissionResult.error(quotaCheckResult.getMsg());
+        // 删除释放配额，达到上限时仍允许清理。
+        if (checkQuota) {
+            R quota = checkForwardQuota(currentUser.getUserId(), tunnel.getId().intValue(), userTunnel, userInfo);
+            if (quota.getCode() != 0) {
+                return UserPermissionResult.error(quota.getMsg());
+            }
         }
 
         return UserPermissionResult.success(userTunnel.getSpeedId(), userTunnel);
     }
 
-    private R checkForwardQuota(Integer userId, Integer tunnelId, UserTunnel userTunnel, User userInfo, Long excludeForwardId) {
+    private R checkForwardQuota(Integer userId, Integer tunnelId, UserTunnel userTunnel, User userInfo) {
         // 检查用户总转发数量限制
         long userForwardCount = this.count(new QueryWrapper<Forward>().eq("user_id", userId));
         if (userForwardCount >= userInfo.getNum()) {
@@ -1174,10 +1249,6 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
         QueryWrapper<Forward> tunnelQuery = new QueryWrapper<Forward>()
                 .eq("user_id", userId)
                 .eq("tunnel_id", tunnelId);
-
-        if (excludeForwardId != null) {
-            tunnelQuery.ne("id", excludeForwardId);
-        }
 
         long tunnelForwardCount = this.count(tunnelQuery);
         if (tunnelForwardCount >= userTunnel.getNum()) {
@@ -1353,7 +1424,7 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             });
             return Boolean.TRUE.equals(removed);
         } catch (RuntimeException e) {
-            log.error("批量导入回滚数据库记录失败，forwardIds={}", forwardIds, e);
+            log.error("批量清理转发记录失败，forwardIds={}", forwardIds, e);
             return false;
         }
     }
@@ -1501,6 +1572,15 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             return true;
         }
         int poolSize = Math.min(MAX_PARALLEL_NODE_COMMANDS, serviceNamesByNode.size());
+        if (poolSize == 1) {
+            Map.Entry<Long, JSONArray> entry = serviceNamesByNode.entrySet().iterator().next();
+            try {
+                return GostUtil.deleteServicesAndVerify(entry.getKey(), entry.getValue());
+            } catch (RuntimeException e) {
+                log.warn("节点 {} 批量清理任务失败", entry.getKey(), e);
+                return false;
+            }
+        }
         try (ExecutorService executor = Executors.newFixedThreadPool(poolSize)) {
             List<Future<Boolean>> futures = new ArrayList<>(serviceNamesByNode.size());
             for (Map.Entry<Long, JSONArray> entry : serviceNamesByNode.entrySet()) {
@@ -1513,10 +1593,10 @@ public class ForwardServiceImpl extends ServiceImpl<ForwardMapper, Forward> impl
             return deleted;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            log.warn("等待批量导入节点回滚被中断", e);
+            log.warn("等待节点批量清理被中断", e);
             return false;
         } catch (ExecutionException e) {
-            log.warn("批量导入节点回滚任务失败", e.getCause());
+            log.warn("节点批量清理任务失败", e.getCause());
             return false;
         }
     }

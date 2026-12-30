@@ -3,6 +3,7 @@ package com.admin.controller;
 import com.admin.common.aop.LogAnnotation;
 import com.admin.common.dto.ForwardDto;
 import com.admin.common.dto.ForwardBatchCreateDto;
+import com.admin.common.dto.ForwardBatchDeleteDto;
 import com.admin.common.dto.ForwardUpdateDto;
 import com.admin.common.lang.R;
 import com.admin.service.ForwardService;
@@ -56,6 +57,12 @@ public class ForwardController extends BaseController {
     public R delete(@RequestBody Map<String, Object> params) {
         Long id = Long.valueOf(params.get("id").toString());
         return forwardService.deleteForward(id);
+    }
+
+    @LogAnnotation
+    @PostMapping("/batch-delete")
+    public R deleteBatch(@RequestBody ForwardBatchDeleteDto request) {
+        return forwardService.deleteForwardsBatch(request.ids());
     }
 
     @LogAnnotation

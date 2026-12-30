@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Card, CardBody, CardHeader } from "@heroui/card";
 import { Button } from "@heroui/button";
 import { Input } from "@heroui/input";
@@ -38,6 +38,7 @@ import {
   getForwardList, 
   updateForward, 
   deleteForward,
+  deleteForwardsBatch,
   forceDeleteForward,
   userTunnel, 
   pauseForwardService,
@@ -45,6 +46,7 @@ import {
   diagnoseForward,
   updateForwardOrder
 } from "@/api";
+import { getPanelRevision } from "@/api/network";
 import { JwtUtil } from "@/utils/jwt";
 
 interface Forward {
@@ -124,6 +126,127 @@ interface TunnelGroup {
   forwards: Forward[];
 }
 
+interface BatchDeleteProps {
+  groups: UserGroup[];
+  onClose: () => void;
+  onSessionChange: () => void;
+  onComplete: (deleted: Set<number>) => void;
+}
+
+function BatchDeleteModal({ groups, onClose, onSessionChange, onComplete }: BatchDeleteProps) {
+  const [completed, setCompleted] = useState<number | null>(null);
+  const [failures, setFailures] = useState<Map<number, string> | null>(null);
+  const [panel] = useState(getPanelRevision);
+  const [userId] = useState(() => JwtUtil.getUserIdFromToken());
+  const running = useRef(false);
+  const tunnels = groups.flatMap(group => group.tunnelGroups);
+  const total = tunnels.reduce((count, tunnel) => count + tunnel.forwards.length, 0);
+  const busy = completed !== null && !failures;
+
+  useEffect(() => () => { running.current = false; }, []);
+
+  const canContinue = () => {
+    if (!running.current) return false;
+    if (panel === getPanelRevision() && userId === JwtUtil.getUserIdFromToken()) return true;
+    toast.error('面板或账号已切换，已停止批量删除');
+    onSessionChange();
+    return false;
+  };
+
+  const confirm = async () => {
+    if (running.current || !total) return;
+    running.current = true;
+    setCompleted(0);
+    const deleted = new Set<number>();
+    const errors = new Map<number, string>();
+    const batchSize = 100;
+
+    // 每批限定在同一用户和隧道内，避免多个离线节点的等待时间叠加。
+    for (const tunnel of tunnels) {
+      for (let offset = 0; offset < tunnel.forwards.length; offset += batchSize) {
+        if (!canContinue()) return;
+        const ids = tunnel.forwards.slice(offset, offset + batchSize).map(item => item.id);
+        try {
+          const response = await deleteForwardsBatch(ids);
+          const results = new Map((response.code === 0 && Array.isArray(response.data) ? response.data : [])
+            .map(result => [result.id, result]));
+          for (const id of ids) {
+            const result = results.get(id);
+            if (result?.success === true) {
+              deleted.add(id);
+            } else {
+              errors.set(id, result?.message || (response.code !== 0 && response.msg) || '未收到删除结果，请刷新后核对');
+            }
+          }
+        } catch {
+          for (const id of ids) errors.set(id, '请求失败，请刷新后核对');
+        }
+        setCompleted(deleted.size + errors.size);
+      }
+    }
+
+    if (!canContinue()) return;
+    onComplete(deleted);
+    if (errors.size) {
+      setFailures(errors);
+    } else {
+      toast.success(`已删除 ${deleted.size} 条转发`);
+      onClose();
+    }
+  };
+
+  return (
+    <Modal isOpen onClose={onClose} isDismissable={!busy} isKeyboardDismissDisabled={busy}
+      hideCloseButton={busy} size="lg" scrollBehavior="inside" placement="center" backdrop="blur">
+      <ModalContent>
+        <ModalHeader className="text-danger">{failures ? '批量删除结果' : '确认批量删除'}</ModalHeader>
+        <ModalBody>
+          {busy ? (
+            <div role="status" className="flex items-center gap-3 py-4">
+              <Spinner size="sm" /> 正在删除转发（{completed} / {total}）
+            </div>
+          ) : (
+            <>
+              {failures ? (
+                <p role="status">已删除 {total - failures.size} 条，{failures.size} 条未确认删除。</p>
+              ) : (
+                <p>确定永久删除选中的 <strong className="text-danger">{total} 条转发</strong> 吗？此操作无法撤销。</p>
+              )}
+              <div className="space-y-2 text-sm">
+                {groups.map(user => user.tunnelGroups.map(tunnel => {
+                  const items = tunnel.forwards.filter(item => !failures || failures.has(item.id));
+                  if (!items.length) return null;
+                  return (
+                    <details key={tunnel.tunnelId} className="rounded-lg bg-default-100 px-3 py-2" open={!!failures || total <= 5}>
+                      <summary className="cursor-pointer break-all font-medium">
+                        {user.userName} / {tunnel.tunnelName} · {items.length} 条
+                      </summary>
+                      <ul className="mt-2 divide-y divide-divider">
+                        {items.map(item => (
+                          <li key={item.id} className="break-all py-1.5">
+                            {item.name} <span className="text-default-500">{item.inIp || item.inPort}</span>
+                            {failures && <p className="text-danger text-xs">{failures.get(item.id)}</p>}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  );
+                }))}
+              </div>
+            </>
+          )}
+        </ModalBody>
+        {!busy && (
+          <ModalFooter>
+            <Button variant="light" onPress={onClose}>{failures ? '返回列表' : '取消'}</Button>
+            {!failures && <Button color="danger" onPress={confirm}>确认删除</Button>}
+          </ModalFooter>
+        )}
+      </ModalContent>
+    </Modal>
+  );
+}
+
 export default function ForwardPage() {
   const [loading, setLoading] = useState(true);
   const [forwards, setForwards] = useState<Forward[]>([]);
@@ -152,6 +275,9 @@ export default function ForwardPage() {
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [diagnosisLoading, setDiagnosisLoading] = useState(false);
   const [forwardToDelete, setForwardToDelete] = useState<Forward | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<number> | null>(null);
+  const [deleteGroups, setDeleteGroups] = useState<UserGroup[]>([]);
+  const selecting = selectedIds !== null;
   const [currentDiagnosisForward, setCurrentDiagnosisForward] = useState<Forward | null>(null);
   const [diagnosisResult, setDiagnosisResult] = useState<DiagnosisResult | null>(null);
   const [addressModalTitle, setAddressModalTitle] = useState('');
@@ -268,6 +394,14 @@ export default function ForwardPage() {
           serviceRunning: forward.status === 1
         })) || [];
         setForwards(forwardsData);
+        setSelectedIds(previous => {
+          if (!previous?.size) return previous;
+          const remaining = new Set<number>();
+          for (const item of forwardsData) {
+            if (previous.has(item.id)) remaining.add(item.id);
+          }
+          return remaining.size ? remaining : null;
+        });
         
         // 初始化拖拽排序顺序
         if (viewMode === 'direct') {
@@ -337,11 +471,8 @@ export default function ForwardPage() {
   };
 
   // 按用户和隧道分组转发数据
-  const groupForwardsByUserAndTunnel = (): UserGroup[] => {
+  const groupForwardsByUserAndTunnel = (sortedForwards = getSortedForwards()): UserGroup[] => {
     const userMap = new Map<string, UserGroup>();
-    
-    // 获取排序后的转发列表
-    const sortedForwards = getSortedForwards();
     
     sortedForwards.forEach(forward => {
       const userKey = forward.userId ? forward.userId.toString() : 'unknown';
@@ -361,7 +492,7 @@ export default function ForwardPage() {
       if (!tunnelGroup) {
         tunnelGroup = {
           tunnelId: forward.tunnelId,
-          tunnelName: forward.tunnelName,
+          tunnelName: forward.tunnelName || '未知隧道',
           forwards: []
         };
         userGroup.tunnelGroups.push(tunnelGroup);
@@ -454,6 +585,42 @@ export default function ForwardPage() {
     });
     setErrors({});
     setModalOpen(true);
+  };
+
+  const selectForwards = (items: Forward[], checked: boolean) => {
+    setSelectedIds(previous => {
+      const next = new Set(previous);
+      for (const item of items) {
+        if (checked) next.add(item.id);
+        else next.delete(item.id);
+      }
+      return next;
+    });
+  };
+
+  const renderSelectAll = (items: Forward[], label: string) => {
+    const count = items.filter(item => selectedIds?.has(item.id)).length;
+    return (
+      <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
+        <input type="checkbox" className="size-4 cursor-pointer accent-primary"
+          checked={count > 0 && count === items.length}
+          ref={input => { if (input) input.indeterminate = count > 0 && count < items.length; }}
+          onChange={event => selectForwards(items, event.target.checked)} />
+        {label}
+      </label>
+    );
+  };
+
+  const finishBatchDelete = (deleted: Set<number>) => {
+    // 先移除已确认的记录，即使重新加载失败也不会再次选中已删项。
+    setForwards(previous => previous.filter(item => !deleted.has(item.id)));
+    setForwardOrder(previous => previous.filter(id => !deleted.has(id)));
+    setSelectedIds(previous => {
+      const remaining = new Set(previous);
+      for (const id of deleted) remaining.delete(id);
+      return remaining.size ? remaining : null;
+    });
+    void loadData(false);
   };
 
   // 显示删除确认
@@ -1201,17 +1368,28 @@ export default function ForwardPage() {
   const renderForwardCard = (forward: Forward, listeners?: any) => {
     const statusDisplay = getStatusDisplay(forward.status);
     const strategyDisplay = getStrategyDisplay(forward.strategy);
+    const selected = selectedIds?.has(forward.id) ?? false;
     
     return (
-      <Card key={forward.id} className="group shadow-sm border border-divider hover:shadow-md transition-shadow duration-200">
-        <CardHeader className="pb-2">
+      <Card key={forward.id} className={`group relative shadow-sm border hover:shadow-md transition-shadow duration-200 focus-within:ring-2 focus-within:ring-primary ${
+        selected ? 'border-primary bg-primary-50' : 'border-divider'
+      }`}>
+        {selecting && (
+          <label className="absolute inset-0 z-20 cursor-pointer">
+            <input type="checkbox" checked={selected}
+              className="absolute left-3 top-3.5 size-4 cursor-pointer accent-primary"
+              aria-label={`选择 ${forward.name}，入口 ${forward.inIp || forward.inPort}`}
+              onChange={event => selectForwards([forward], event.target.checked)} />
+          </label>
+        )}
+        <CardHeader className={selecting ? 'pb-2 pl-10' : 'pb-2'}>
           <div className="flex justify-between items-start w-full">
             <div className="flex-1 min-w-0">
               <h3 className="font-semibold text-foreground truncate text-sm">{forward.name}</h3>
               <p className="text-xs text-default-500 truncate">{forward.tunnelName}</p>
             </div>
             <div className="flex items-center gap-1.5 ml-2">
-              {viewMode === 'direct' && (
+              {!selecting && viewMode === 'direct' && (
                 <div 
                   className="cursor-grab active:cursor-grabbing p-2 text-default-400 hover:text-default-600 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 [@media(pointer:coarse)]:opacity-100"
                   {...listeners}
@@ -1223,13 +1401,13 @@ export default function ForwardPage() {
                   </svg>
                 </div>
               )}
-              <Switch
+              {!selecting && <Switch
                 size="sm"
                 aria-label={forward.name + " 服务开关"}
                 isSelected={forward.serviceRunning}
                 onValueChange={() => handleServiceToggle(forward)}
                 isDisabled={forward.status !== 1 && forward.status !== 0}
-              />
+              />}
               <Chip 
                 color={statusDisplay.color as any} 
                 variant="flat" 
@@ -1246,7 +1424,7 @@ export default function ForwardPage() {
           <div className="space-y-2">
             {/* 地址信息 */}
             <div className="space-y-1">
-              <button type="button"
+              <button type="button" disabled={selecting}
                 className={`block w-full text-left cursor-pointer px-2 py-1 bg-default-50 dark:bg-default-100/50 rounded border border-default-200 dark:border-default-300 transition-colors duration-200 ${
                   hasMultipleAddresses(forward.inIp) ? 'hover:bg-default-100 dark:hover:bg-default-200/50' : ''
                 }`}
@@ -1274,7 +1452,7 @@ export default function ForwardPage() {
                 </div>
               </button>
               
-              <button type="button"
+              <button type="button" disabled={selecting}
                 className={`block w-full text-left cursor-pointer px-2 py-1 bg-default-50 dark:bg-default-100/50 rounded border border-default-200 dark:border-default-300 transition-colors duration-200 ${
                   hasMultipleAddresses(forward.remoteAddr) ? 'hover:bg-default-100 dark:hover:bg-default-200/50' : ''
                 }`}
@@ -1320,7 +1498,7 @@ export default function ForwardPage() {
             </div>
           </div>
           
-          <div className="flex gap-1.5 mt-3">
+          {!selecting && <div className="flex gap-1.5 mt-3">
             <Button
               size="sm"
               variant="flat"
@@ -1364,7 +1542,7 @@ export default function ForwardPage() {
             >
               删除
             </Button>
-          </div>
+          </div>}
         </CardBody>
       </Card>
     );
@@ -1383,14 +1561,30 @@ export default function ForwardPage() {
     );
   }
 
-  const userGroups = groupForwardsByUserAndTunnel();
+  const visibleForwards = getSortedForwards();
+  const userGroups = viewMode === 'grouped' ? groupForwardsByUserAndTunnel(visibleForwards) : [];
+  const selectedForwards = selecting ? visibleForwards.filter(item => selectedIds.has(item.id)) : [];
 
   return (
     
       <div className="px-3 py-4 lg:px-6 lg:py-8">
         {/* 页面头部 */}
-        <div className="mb-4 sm:mb-6 sm:flex sm:justify-end">
-          <div className="grid grid-cols-[44px_repeat(3,minmax(0,1fr))] gap-2 sm:flex sm:items-center sm:gap-3">
+        {selecting ? (
+          <div className="sticky top-0 z-30 mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-divider bg-content1 px-2 py-2 shadow-sm sm:mb-6 sm:px-4">
+            <div className="flex flex-wrap items-center gap-x-2 sm:gap-x-3">
+              {userGroups.length <= 1 && renderSelectAll(visibleForwards, '全选')}
+              <span className="text-sm text-primary" aria-live="polite">已选 {selectedForwards.length} 条</span>
+            </div>
+            <div className="ml-auto flex items-center gap-2">
+              <Button size="sm" className="min-w-11 px-2 sm:min-w-16" variant="flat" onPress={() => setSelectedIds(null)}>取消</Button>
+              <Button size="sm" className="min-w-0 px-2 sm:px-3" color="danger" isDisabled={!selectedForwards.length}
+                onPress={() => setDeleteGroups(groupForwardsByUserAndTunnel(selectedForwards))}>
+                删除所选
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="mb-4 grid grid-cols-[40px_auto_repeat(3,minmax(0,1fr))] gap-1.5 sm:mb-6 sm:flex sm:items-center sm:justify-end sm:gap-3 [&>button]:min-w-0 [&>button]:px-2 sm:[&>button]:min-w-16 sm:[&>button]:px-3">
             {/* 显示模式切换按钮 */}
             <Button
               size="sm"
@@ -1398,7 +1592,7 @@ export default function ForwardPage() {
               color="default"
               onPress={handleViewModeChange}
               isIconOnly
-              className="w-11 sm:w-8"
+              className="w-10 sm:w-8 !min-w-0 !px-0"
               aria-label={viewMode === 'grouped' ? '切换到直接显示' : '切换到分类显示'}
               title={viewMode === 'grouped' ? '切换到直接显示' : '切换到分类显示'}
             >
@@ -1413,6 +1607,11 @@ export default function ForwardPage() {
               )}
             </Button>
             
+            <Button size="sm" variant="flat" color="danger" isDisabled={!visibleForwards.length}
+              onPress={() => setSelectedIds(new Set())}>
+              批量删除
+            </Button>
+
             {/* 导入按钮 */}
             <Button
               size="sm"
@@ -1444,10 +1643,8 @@ export default function ForwardPage() {
             >
               新增
             </Button>
-            
-        
           </div>
-        </div>
+        )}
 
 
         {/* 根据显示模式渲染不同内容 */}
@@ -1473,9 +1670,13 @@ export default function ForwardPage() {
                           </p>
                         </div>
                       </div>
-                      <Chip color="primary" variant="flat" size="sm" className="text-xs flex-shrink-0 ml-2">
-                        用户
-                      </Chip>
+                      {selecting && userGroups.length > 1 ? (
+                        renderSelectAll(userGroup.tunnelGroups.flatMap(tunnel => tunnel.forwards), '全选该用户')
+                      ) : (
+                        <Chip color="primary" variant="flat" size="sm" className="text-xs flex-shrink-0 ml-2">
+                          用户
+                        </Chip>
+                      )}
                     </div>
                   </CardHeader>
                   
@@ -1498,8 +1699,9 @@ export default function ForwardPage() {
                                 </div>
                               </div>
                               <div className="flex items-center gap-2 flex-shrink-0 ml-2">
-                                <Chip variant="flat" size="sm" className="text-xs">
-                                  {tunnelGroup.forwards.filter(f => f.serviceRunning).length}/{tunnelGroup.forwards.length}
+                                <Chip variant="flat" size="sm" color={selecting ? 'primary' : 'default'} className="text-xs">
+                                  {selecting ? '已选 ' + tunnelGroup.forwards.filter(f => selectedIds.has(f.id)).length
+                                    : tunnelGroup.forwards.filter(f => f.serviceRunning).length}/{tunnelGroup.forwards.length}
                                 </Chip>
                               </div>
                             </div>
@@ -1507,6 +1709,9 @@ export default function ForwardPage() {
                           className="shadow-none border border-divider px-2 sm:px-4"
                           classNames={{ heading: "min-w-0", titleWrapper: "min-w-0" }}
                         >
+                          {selecting && (
+                            <div className="sm:px-2 lg:px-4">{renderSelectAll(tunnelGroup.forwards, '全选本隧道')}</div>
+                          )}
                           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3 sm:gap-4 sm:p-2 lg:p-4">
                             {tunnelGroup.forwards.map((forward) => renderForwardCard(forward, undefined))}
                           </div>
@@ -1537,7 +1742,11 @@ export default function ForwardPage() {
           )
         ) : (
           /* 直接显示模式 */
-          forwards.length > 0 ? (
+          selecting ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
+              {visibleForwards.map(forward => renderForwardCard(forward))}
+            </div>
+          ) : visibleForwards.length > 0 ? (
             <DndContext
               sensors={sensors}
               collisionDetection={closestCenter}
@@ -1545,11 +1754,11 @@ export default function ForwardPage() {
               onDragStart={() => {}} // 添加空的 onDragStart 处理器
             >
               <SortableContext
-                items={getSortedForwards().map(f => f.id || 0).filter(id => id > 0)}
+                items={visibleForwards.map(f => f.id || 0).filter(id => id > 0)}
                 strategy={rectSortingStrategy}
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
-                  {getSortedForwards().map((forward) => (
+                  {visibleForwards.map((forward) => (
                     forward && forward.id ? (
                       <SortableForwardCard key={forward.id} forward={forward} />
                     ) : null
@@ -1699,6 +1908,20 @@ export default function ForwardPage() {
             )}
           </ModalContent>
         </Modal>
+
+        {deleteGroups.length > 0 && (
+          <BatchDeleteModal
+            groups={deleteGroups}
+            onComplete={finishBatchDelete}
+            onClose={() => setDeleteGroups([])}
+            onSessionChange={() => {
+              setDeleteGroups([]);
+              setSelectedIds(null);
+              setForwards([]);
+              void loadData();
+            }}
+          />
+        )}
 
         {/* 删除确认模态框 */}
         <Modal 

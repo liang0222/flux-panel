@@ -67,6 +67,13 @@ export const createForwardsBatch = (forwards: Array<{
 export const getForwardList = () => Network.post("/forward/list");
 export const updateForward = (data: any) => Network.post("/forward/update", data);
 export const deleteForward = (id: number) => Network.post("/forward/delete", { id });
+export interface BatchForwardDeleteResult {
+  id: number;
+  success: boolean;
+  message: string;
+}
+export const deleteForwardsBatch = (ids: number[]) =>
+  Network.post<BatchForwardDeleteResult[]>("/forward/batch-delete", { ids });
 export const forceDeleteForward = (id: number) => Network.post("/forward/force-delete", { id });
 
 // 转发服务控制操作 - 通过Java后端接口

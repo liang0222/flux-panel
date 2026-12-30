@@ -52,6 +52,9 @@ public interface ForwardService extends IService<Forward> {
      */
     R deleteForward(Long id);
 
+    /** 按用户和隧道批量清理节点服务，返回每条转发的删除结果。 */
+    R deleteForwardsBatch(List<Long> ids);
+
     /**
      * 强制删除端口转发
      * 跳过GOST节点验证，直接删除数据库记录
