@@ -21,6 +21,8 @@ fi
 COMPOSE_REPO=liang0222/flux-panel
 COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r24}
 PANEL_HEALTH_TIMEOUT=${FLUX_PANEL_HEALTH_TIMEOUT:-270}
+PANEL_IMAGE_SOURCE=${FLUX_PANEL_IMAGE_SOURCE:-auto}
+PANEL_ARCHIVE_VERSION=2.0.7-beta-r24
 
 panel_error() { echo "❌ $*" >&2; return 1; }
 
@@ -476,7 +478,7 @@ panel_new_env() {
 # Python 不打印任何密钥，也不执行 .env 文件中的内容。
 panel_migrate_env() {
   local work="$1"
-  python3 -I - "$work" <<'PY' 2>/dev/null || { panel_error '端口、SQLite 卷或旧环境配置不符合标准拓扑，请先备份并核对部署。'; return 1; }
+  python3 -I - "$work" "$PANEL_IMAGE_SOURCE" <<'PY' 2>/dev/null || { panel_error '端口、SQLite 卷或旧环境配置不符合标准拓扑，请先备份并核对部署。'; return 1; }
 import ipaddress, json, pathlib, re, subprocess, sys
 work = pathlib.Path(sys.argv[1])
 model = json.loads((work / 'old-model.json').read_text())
@@ -535,11 +537,16 @@ lines = env.splitlines(keepends=True)
 pending = dict(replacements)
 for i, line in enumerate(lines):
     match = re.match(r'^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*)$', line)
-    if match and match[1] in replacements:
+    # 仅在显式选择发布版时，从待切换副本移除镜像覆盖，保留原配置供回滚。
+    reset_image = sys.argv[2] != 'auto' and match and match[1] in ('FLUX_BACKEND_IMAGE', 'FLUX_FRONTEND_IMAGE')
+    if match and (match[1] in replacements or reset_image):
         value = match[2]
         if value.startswith(("'", '"')):
             assert re.fullmatch(r"(['\"])(?:[^\\]|\\.)*\1(?:\s*#.*)?\s*", value)
         key = match[1]
+        if reset_image:
+            lines[i] = ''
+            continue
         lines[i] = f'{key}={replacements[key]}\n'
         pending.pop(key, None)
 with (work / 'new.env').open('w') as out:
@@ -569,6 +576,79 @@ for role, target in (('backend', 6365), ('frontend', 80)):
 actual_secret = services['backend']['environment'].get('JWT_SECRET') or ''
 assert actual_secret == expected[sys.argv[3] + '_secret']
 PY
+}
+
+# Docker 原始错误可能包含代理凭据、签名下载地址或环境变量。
+panel_image_error() {
+  local message reason
+  message=$(<"$1")
+  case ${message,,} in
+    *'no space left'*|*'disk quota exceeded'*) reason='磁盘空间或配额不足' ;;
+    *'too many requests'*|*toomanyrequests*|*'rate limit'*|*429*) reason='镜像仓库限流 (429)' ;;
+    *'access denied'*|*unauthorized*|*'authentication required'*|*forbidden*) reason='仓库拒绝访问或镜像不存在 (access denied)' ;;
+    *'no matching manifest'*|*'no match for platform'*) reason='镜像不支持此平台' ;;
+    *'manifest unknown'*|*'not found'*) reason='镜像或标签不存在' ;;
+    *'no such host'*|*'server misbehaving'*|*'dial tcp: lookup'*) reason='DNS 解析失败' ;;
+    *x509*|*certificate*) reason='TLS 证书校验失败' ;;
+    *timeout*|*'deadline exceeded'*) reason='网络连接超时' ;;
+    *'connection refused'*|*'connection reset'*|*'network is unreachable'*|*eof*) reason='网络连接失败或中断' ;;
+    *) reason="Docker 返回错误码 $3" ;;
+  esac
+  echo "⚠️ $2失败：$reason。" >&2
+}
+
+panel_load_release_images() {
+  local work="$1" platform arch expected url archive="$1/images.tar.gz" status role info
+  platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}' 2>/dev/null) ||
+    { panel_error '无法识别 Docker 服务端架构。'; return 1; }
+  case $platform in
+    linux/amd64) expected=97f84282c7b33a9206f718c750ec7a9c8c561c70c1b6e04cbd5d77eeeace845e ;;
+    linux/arm64) expected=0d4e170b3189e7f5f814635ca9a1a628a7e028c65cd7ab577bc7098b6e5b3774 ;;
+    *) panel_error 'GitHub 面板镜像包仅支持 Linux amd64 和 arm64。'; return 1 ;;
+  esac
+  arch=${platform#linux/}
+  url="https://github.com/$COMPOSE_REPO/releases/download/$PANEL_ARCHIVE_VERSION/flux-panel-linux-$arch.tar.gz"
+  echo "⬇️ 正在从 GitHub 下载面板镜像包 $PANEL_ARCHIVE_VERSION ($arch)。"
+  status=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 600 \
+    --retry 1 -w '%{http_code}' -o "$archive" "$url" 2>/dev/null) ||
+    { panel_error "GitHub 镜像包下载失败 (curl $?, HTTP ${status:-000})。"; return 1; }
+  [[ $(panel_sha256 "$archive") == "$expected" ]] ||
+    { panel_error 'GitHub 镜像包 SHA-256 校验失败。'; return 1; }
+  echo '📦 校验通过，正在导入前后端镜像。'
+  docker image load -i "$archive" > "$work/image.log" 2>&1 ||
+    { panel_image_error "$work/image.log" '镜像导入' "$?"; return 1; }
+  for role in backend frontend; do
+    info=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}' \
+      "ahmadplayz721/flux-panel-$role:$PANEL_ARCHIVE_VERSION" 2>/dev/null) &&
+      [[ $info == "$platform 5c2bd46600b4459d38c2000d85313c82248e7f39" ]] ||
+      { panel_error "$role 镜像导入后平台或版本校验失败。"; return 1; }
+  done
+}
+
+panel_prepare_images() {
+  local work="$1" role custom=0
+  # 归档只可用于最终 Compose 配置中恰好匹配两个发布标签的部署。
+  python3 -I - "$work/new-model.json" "$PANEL_ARCHIVE_VERSION" <<'PY' || custom=1
+import json, sys
+services = json.load(open(sys.argv[1]))['services']
+sys.exit(any(services[role]['image'] != f'ahmadplayz721/flux-panel-{role}:{sys.argv[2]}'
+             for role in ('backend', 'frontend')))
+PY
+  if ((custom)); then
+    [[ $PANEL_IMAGE_SOURCE == auto ]] || { panel_error '目标配置仍有镜像覆盖，请核对 .env。'; return 1; }
+    echo 'ℹ️ 正在使用自定义镜像。要切回发布版，可用 FLUX_PANEL_IMAGE_SOURCE=release bash panel_install.sh 重新更新。'
+  elif [[ $PANEL_IMAGE_SOURCE == github ]]; then
+    panel_load_release_images "$work"
+    return $?
+  fi
+  echo '⬇️ 预拉取镜像，现有面板继续运行。'
+  for role in backend frontend; do
+    panel_compose "$work/new.yml" "$work/new.env" pull --quiet "$role" > "$work/image.log" 2>&1 && continue
+    panel_image_error "$work/image.log" "$role 镜像拉取" "$?"
+    ((custom == 0)) || return 1
+    panel_load_release_images "$work"
+    return $?
+  done
 }
 
 # 将回滚固定在已运行的内容 ID，而不是可被 pull 覆盖的镜像标签。
@@ -709,6 +789,10 @@ panel_transaction() (
   trap 'exit 130' INT
   trap 'exit 143' TERM
   work=$(mktemp -d "$PANEL_DIR/.flux-panel.XXXXXX") || exit 1
+  case $PANEL_IMAGE_SOURCE in
+    auto|release|github) ;;
+    *) panel_error 'FLUX_PANEL_IMAGE_SOURCE 仅支持 auto、release 或 github。'; exit 1 ;;
+  esac
   if [[ $mode == install && ( -e $PANEL_FILE || -e $PANEL_ENV ) ]]; then
     panel_error '当前目录已有配置，请使用更新或在空目录安装。'
     exit 1
@@ -749,9 +833,7 @@ panel_transaction() (
   if [[ $mode == update ]]; then
     panel_validate_migration "$work" new-model.json new || exit 1
   fi
-  echo '⬇️ 预拉取镜像，现有面板继续运行。'
-  panel_compose "$work/new.yml" "$work/new.env" pull --quiet >/dev/null 2>&1 ||
-    { panel_error '拉取镜像失败，现有容器未修改。'; exit 1; }
+  panel_prepare_images "$work" || { panel_error '镜像准备失败，现有容器未修改。'; exit 1; }
   if [[ $mode == update ]]; then
     local saved_project="$PANEL_PROJECT"
     panel_identify_existing "$work" && [[ $saved_project == "$PANEL_PROJECT" ]] || exit 1

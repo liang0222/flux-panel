@@ -83,6 +83,13 @@ if command == 'curl':
         if state.get('curl_failure'):
             sys.exit(22)
         url = args[-1]
+        if url.endswith('.tar.gz'):
+            assert url.startswith('https://github.com/liang0222/flux-panel/releases/download/')
+            assert '--proto-redir' in args and '--retry' in args
+            record('archive:' + url.split('/')[-1])
+            Path(destination).write_bytes(b'fixture archive')
+            print('200')
+            sys.exit(0)
         if url.endswith(('/gost-amd64', '/gost-arm64', '/gost-amd64.gz', '/gost-arm64.gz')):
             host = url.split('/')[2]
             record('agent-source:' + host)
@@ -176,6 +183,16 @@ if args == ['info']:
 if args == ['context', 'show']:
     print('default')
     sys.exit(0)
+if args[:2] == ['version', '--format']:
+    print(state.get('platform', 'linux/amd64'))
+    sys.exit(0)
+if args[:3] == ['image', 'load', '-i']:
+    assert Path(args[3]).read_bytes() == b'fixture archive'
+    record('image:load')
+    sys.exit(1 if state.get('load_failure') else 0)
+if args[:2] == ['image', 'inspect']:
+    print(state.get('platform', 'linux/amd64'), state.get('revision', '5c2bd46600b4459d38c2000d85313c82248e7f39'))
+    sys.exit(0)
 if args[:2] == ['compose', 'version']:
     sys.exit(0)
 if args[0] == 'compose':
@@ -194,7 +211,11 @@ if args[0] == 'compose':
         sys.exit(42)
     record('compose:' + action)
     if action == 'pull':
-        sys.exit(17 if state.get('pull_failure') else 0)
+        assert args[-1] in ('backend', 'frontend')
+        if state.get('pull_failure') == args[-1]:
+            print('pull access denied: https://fixture-agent-secret-123@example.test', file=sys.stderr)
+            sys.exit(17)
+        sys.exit(0)
     if action == 'up':
         assert '--wait' in args and '--no-build' in args
         if args[1].startswith('--project-'):
@@ -363,7 +384,7 @@ class Installers(unittest.TestCase):
         self.set_state(missing_compose=True)
         self.panel_with_missing_dependencies()
         self.assertEqual(self.events(), ['apt:update', 'apt:install', 'compose-download', 'curl',
-                                         'compose:pull', 'compose:up'])
+                                         'compose:pull', 'compose:pull', 'compose:up'])
         self.assertTrue((self.base / 'docker-compose.yml').exists())
 
     def test_install_rejects_unverified_compose_before_deploying(self):
@@ -536,7 +557,7 @@ class Installers(unittest.TestCase):
         self.panel('1\n\n\n', ok=False)
         self.assertFalse((self.base / '.env').exists())
         self.assertFalse((self.base / 'docker-compose.yml').exists())
-        self.assertEqual(self.events(), ['compose:pull', 'compose:up', 'compose:rm'])
+        self.assertEqual(self.events(), ['compose:pull', 'compose:pull', 'compose:up', 'compose:rm'])
 
     def test_panel_migrate_weak_v4(self):
         self.legacy_panel()
@@ -669,11 +690,68 @@ class Installers(unittest.TestCase):
         self.assertFalse((self.base / '.env').exists())
 
     def test_panel_pull_failure_keeps_deployment(self):
-        original, dotenv = self.legacy_panel(pull_failure=True)
-        self.panel('2\n', ok=False)
+        original, dotenv = self.legacy_panel(pull_failure='frontend')
+        result = self.panel('2\n', ok=False)
+        self.assertIn('frontend 镜像拉取失败', result.stderr)
+        self.assertIn('access denied', result.stderr)
+        self.assertIn('SHA-256', result.stderr)
+        self.assertNotIn('image:load', self.events())
         self.assertEqual((self.base / 'docker-compose.yml').read_text(), original)
         self.assertTrue((self.base / '.env').read_text() == dotenv)
         self.assertNotIn('compose:up', self.events())
+
+    def panel_with_archive(self, ok=True, **env):
+        # 在测试副本中固定模拟包摘要，生产脚本没有跳过校验的开关。
+        script = self.base / 'archive-installer.sh'
+        digest = hashlib.sha256(b'fixture archive').hexdigest()
+        source = (ROOT / 'panel_install.sh').read_text()
+        script.write_text(re.sub(r'(linux/\w+\) expected=)[a-f0-9]{64}', r'\g<1>' + digest, source))
+        return self.exec_script([str(script)], '2\n', ok, **env)
+
+    def test_panel_pull_falls_back_to_verified_archive(self):
+        self.legacy_panel(pull_failure='backend', platform='linux/arm64')
+        self.panel_with_archive()
+        self.assertIn('archive:flux-panel-linux-arm64.tar.gz', self.events())
+        self.assertLess(self.events().index('image:load'), self.events().index('compose:up'))
+
+    def test_panel_custom_images_require_explicit_switch(self):
+        _, dotenv = self.legacy_panel(pull_failure='backend')
+        dotenv += 'FLUX_BACKEND_IMAGE=local/flux-panel-backend:hotfix\n'
+        (self.base / '.env').write_text(dotenv)
+        result = self.panel('2\n', ok=False)
+        self.assertIn('FLUX_PANEL_IMAGE_SOURCE=release', result.stdout)
+        self.assertFalse(any(event.startswith('archive:') for event in self.events()))
+        self.assertTrue((self.base / '.env').read_text() == dotenv)
+        self.panel_with_archive(FLUX_PANEL_IMAGE_SOURCE='github')
+        self.assertEqual(self.events().count('compose:pull'), 1)
+        self.assertNotIn('FLUX_BACKEND_IMAGE', (self.base / '.env').read_text())
+        self.assertIn('image:load', self.events())
+
+    def test_panel_rejects_wrong_archive_revision_before_cutover(self):
+        original, dotenv = self.legacy_panel(revision='wrong')
+        self.panel_with_archive(ok=False, FLUX_PANEL_IMAGE_SOURCE='github')
+        self.assertIn('image:load', self.events())
+        self.assertNotIn('compose:up', self.events())
+        self.assertEqual((self.base / 'docker-compose.yml').read_text(), original)
+        self.assertTrue((self.base / '.env').read_text() == dotenv)
+
+    def test_panel_failed_image_load_keeps_custom_pin(self):
+        _, dotenv = self.legacy_panel(load_failure=True)
+        dotenv += 'FLUX_BACKEND_IMAGE=local/flux-panel-backend:hotfix\n'
+        (self.base / '.env').write_text(dotenv)
+        result = self.panel_with_archive(ok=False, FLUX_PANEL_IMAGE_SOURCE='github')
+        self.assertIn('镜像导入失败', result.stderr)
+        self.assertNotIn('compose:up', self.events())
+        self.assertTrue((self.base / '.env').read_text() == dotenv)
+
+    def test_panel_override_restored_on_failed_update(self):
+        _, dotenv = self.legacy_panel(up_failure=True)
+        dotenv += 'export FLUX_FRONTEND_IMAGE="local/flux-panel-frontend:old"\n'
+        (self.base / '.env').write_text(dotenv)
+        self.panel('2\n', ok=False, FLUX_PANEL_IMAGE_SOURCE='release')
+        image = self.model('attempted-model.json')['services']['frontend']['image']
+        self.assertTrue(image.startswith('ahmadplayz721/flux-panel-frontend:'))
+        self.assertTrue((self.base / '.env').read_text() == dotenv)
 
     def test_panel_uninstall_owned(self):
         original, dotenv = self.legacy_panel()

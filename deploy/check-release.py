@@ -22,8 +22,12 @@ def check(version, assets):
     if not re.fullmatch(r"2\.0\.7-beta-r[1-9][0-9]*", version):
         raise SystemExit(f"Unexpected release tag: {version}")
 
-    for name in ("panel_install.sh", "install.sh"):
-        require_reference("README.md", f"/refs/tags/{version}/{name}")
+    require_reference("README.md", f"/refs/tags/{version}/install.sh")
+    # Installer-only fixes use a separate tag while keeping the application release immutable.
+    panel_ref = rf"/refs/tags/(?:{re.escape(version)}|installer-{re.escape(version)}\.[1-9][0-9]*)/panel_install\.sh"
+    if not re.search(panel_ref, (ROOT / "README.md").read_text(encoding="utf-8")):
+        raise SystemExit(f"README.md: missing panel installer for {version}")
+    require_reference("panel_install.sh", f"PANEL_ARCHIVE_VERSION={version}\n")
     require_reference(
         "springboot-backend/src/main/java/com/admin/service/impl/NodeServiceImpl.java",
         f"/refs/tags/{version}/install.sh",
