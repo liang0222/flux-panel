@@ -1,8 +1,8 @@
 import React, { useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 
 import { isAdmin } from '@/utils/auth';
-import { Logo } from '@/components/icons';
+import { FlowRankingIcon, Logo } from '@/components/icons';
 import { siteConfig } from '@/config/site';
 
 interface TabItem {
@@ -98,6 +98,16 @@ export default function H5Layout({
           <Logo size={20} />
           <h1 className="truncate text-sm font-bold text-foreground">{siteConfig.name}</h1>
         </div>
+        {admin && location.pathname === '/dashboard' && (
+          <Link
+            to="/flow-ranking"
+            state={{ from: location.pathname }}
+            className="ml-2 inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl px-2 text-sm font-medium text-primary-600 dark:text-primary-400 active:bg-primary-100 dark:active:bg-primary-900/30"
+          >
+            <FlowRankingIcon size={18} />
+            流量排行
+          </Link>
+        )}
       </header>
 
       {/* 主内容区域 */}

@@ -23,6 +23,22 @@ export const Logo: React.FC<IconSvgProps> = ({
   </svg>
 );
 
+export const FlowRankingIcon = ({ size = 20, ...props }: IconSvgProps) => (
+  <svg
+    aria-hidden="true"
+    width={size}
+    height={size}
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="3"
+    strokeLinecap="round"
+    viewBox="0 0 24 24"
+    {...props}
+  >
+    <path d="M5 19v-5m7 5V5m7 14V9" />
+  </svg>
+);
+
 export const MoonFilledIcon = ({
   size = 24,
   width,

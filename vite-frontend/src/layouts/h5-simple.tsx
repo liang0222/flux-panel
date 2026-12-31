@@ -24,7 +24,12 @@ export default function H5SimpleLayout({
     document.documentElement.scrollTop = 0;
   }, [location.pathname]);
 
+  const fromDashboard = location.pathname === '/flow-ranking' && location.state?.from === '/dashboard';
   const handleBack = () => {
+    if (fromDashboard) {
+      navigate(-1);
+      return;
+    }
     navigate('/profile');
   };
 
@@ -36,7 +41,7 @@ export default function H5SimpleLayout({
           <Button
             isIconOnly
             variant="light"
-            aria-label="返回我的"
+            aria-label={fromDashboard ? '返回首页' : '返回我的'}
             className="h-11 w-11"
             onPress={handleBack}
           >

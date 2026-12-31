@@ -5,6 +5,7 @@ import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure
 import { Input } from "@heroui/input";
 import { toast } from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
+import { FlowRankingIcon } from '@/components/icons';
 import { isAdmin as checkAdmin } from '@/utils/auth';
 import { isWebViewFunc } from '@/utils/panel';
 import { siteConfig } from '@/config/site';
@@ -44,11 +45,7 @@ export default function ProfilePage() {
     {
       path: '/flow-ranking',
       label: '流量排行',
-      icon: (
-        <svg aria-hidden="true" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" viewBox="0 0 24 24">
-          <path d="M5 19v-5m7 5V5m7 14V9" />
-        </svg>
-      ),
+      icon: <FlowRankingIcon />,
       color: 'bg-teal-100 dark:bg-teal-500/20 text-teal-700 dark:text-teal-400',
       description: '查看端口流量排行'
     },
