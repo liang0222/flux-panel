@@ -696,8 +696,14 @@ import json, sys
 
 def snapshot(path):
     fields = ('Id', 'Name', 'Image', 'Config', 'HostConfig', 'Mounts')
+    with open(path) as source:
+        containers = json.load(source)
+    # Docker may list unchanged mounts in a different order on each inspect.
+    # Compare the full records, including source and permissions, by destination.
+    for container in containers:
+        container['Mounts'].sort(key=lambda mount: mount['Destination'])
     return {c['Id']: [*(c[field] for field in fields), c['State']['Running']]
-            for c in json.load(open(path))}
+            for c in containers}
 
 sys.exit(snapshot(sys.argv[1]) != snapshot(sys.argv[2]))
 PY

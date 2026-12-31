@@ -436,7 +436,8 @@ jobs:
               for image in "${images[@]}"; do
                 docker pull --platform "linux/$arch" "$image"
               done
-              docker image save "${images[@]}" | gzip -n -4 > "$archive"
+              # The local index can still refer to the previously removed platform.
+              docker image save --platform "linux/$arch" "${images[@]}" | gzip -n -4 > "$archive"
               docker image rm "${images[@]}"
             fi
             docker image load -i "$archive"

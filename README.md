@@ -50,7 +50,7 @@
 在 Debian 或 Ubuntu 服务器上，以 root 进入存放面板配置的空目录。用下面的命令安装，选 `1`，两个端口提示直接回车即可。脚本会自动补齐缺少的依赖。Alpine 使用下方专用命令。
 
 ```bash
-curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/2.0.7-beta-r25/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
+curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/installer-2.0.7-beta-r25.1/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
 ```
 
 **国内服务器一键安装（面板端）**
@@ -58,7 +58,7 @@ curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercont
 通过 jsDelivr 下载脚本。首次安装选 `1`，已有面板在原安装目录执行并选 `2`。
 
 ```bash
-curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r25/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
+curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@installer-2.0.7-beta-r25.1/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 bash panel_install.sh
 ```
 
 面板依赖由系统 APT 或 APK 软件源提供。安装器优先从 Docker Hub 拉取发布镜像，失败时自动改从 GitHub Release 下载对应架构的前后端镜像包（约 200 MiB），校验 SHA-256 后导入。Alpine 使用软件仓库提供的 Docker Compose，其他系统缺少兼容版本时会从 GitHub 下载。
@@ -70,7 +70,7 @@ curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-
 在启用 `main` 和 `community` 软件源的 Alpine 3.22 及以上版本主机上运行。脚本会补齐 Bash、Python、OpenSSL、Docker 和 Compose，通过 OpenRC 配置 Docker 开机启动。
 
 ```sh
-apk add --no-cache curl ca-certificates && curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@2.0.7-beta-r25/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 sh panel_install.sh
+apk add --no-cache curl ca-certificates && curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 15 https://cdn.jsdelivr.net/gh/liang0222/flux-panel@installer-2.0.7-beta-r25.1/panel_install.sh -o panel_install.sh && FLUX_PANEL_PUBLIC=1 sh panel_install.sh
 ```
 
 安装完成后打开 `http://服务器IP:6366/`。如果改过前端端口，用实际端口替换 `6366`。防火墙或云安全组有入站限制时，只需允许访问来源连接前端端口。后端默认继续监听本机 `127.0.0.1:6365`。
@@ -124,13 +124,13 @@ sed -n 's/^INITIAL_ADMIN_PASSWORD=//p' .env
 
 #### 升级已有面板
 
-更新前先备份 SQLite 和安装目录中的配置。修复版更新入口支持从 `/root` 等目录运行，选择 `2` 后会根据现有前后端容器的标签自动定位安装目录，并使用原来的 `docker-compose.yml` 和 `.env`。当前更新目标为 `2.0.7-beta-r25`，保留已有端口、监听地址和数据。
+更新前先备份 SQLite 和安装目录中的配置。安装器 `installer-2.0.7-beta-r25.1` 修复了 Docker 返回挂载顺序变化时误报部署文件已变更的问题。更新入口支持从 `/root` 等目录运行，选择 `2` 后会根据现有前后端容器的标签自动定位安装目录，并使用原来的 `docker-compose.yml` 和 `.env`。当前更新目标为 `2.0.7-beta-r25`，保留已有端口、监听地址和数据。
 
 ```bash
-curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 60 https://raw.githubusercontent.com/liang0222/flux-panel/refs/heads/feat/port-traffic-ranking/panel_install.sh -o panel_install.sh && bash panel_install.sh
+curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 60 https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/installer-2.0.7-beta-r25.1/panel_install.sh -o panel_install.sh && bash panel_install.sh
 ```
 
-国内服务器可将上述地址换成 `https://cdn.jsdelivr.net/gh/liang0222/flux-panel@feat/port-traffic-ranking/panel_install.sh`。分支地址提供最新更新入口，脚本内的镜像版本和 Compose 摘要仍固定到已发布版本。
+国内服务器可将上述地址换成 `https://cdn.jsdelivr.net/gh/liang0222/flux-panel@installer-2.0.7-beta-r25.1/panel_install.sh`。脚本内的镜像版本和 Compose 摘要固定到 r25。
 
 **遇到“拉取镜像失败”** 时，先用上面的命令下载新版脚本。默认沿用 `.env` 中的自定义镜像。若要将之前的本地热修或固定版本切回发布版，在下载脚本的目录执行以下命令并选 `2`。此命令直接使用 GitHub 镜像包，更新成功后移除 `FLUX_BACKEND_IMAGE` 和 `FLUX_FRONTEND_IMAGE` 两项覆盖。需要优先尝试 Docker Hub 时，将 `github` 换成 `release`。
 

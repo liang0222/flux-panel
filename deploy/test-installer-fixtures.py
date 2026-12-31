@@ -223,6 +223,13 @@ if args[0] == 'compose':
         if state.get('pull_failure') == args[-1]:
             print('pull access denied: https://fixture-agent-secret-123@example.test', file=sys.stderr)
             sys.exit(17)
+        if args[-1] == 'frontend' and state.get('mounts_after_pull'):
+            mounts = next(c['Mounts'] for c in containers if c['Name'] == '/springboot-backend')
+            if state['mounts_after_pull'] == 'reordered':
+                mounts.reverse()
+            elif state['mounts_after_pull'] == 'changed':
+                mounts[0]['Name'] = 'different_volume'
+            (base / 'fixture.json').write_text(json.dumps(state))
         sys.exit(0)
     if action == 'up':
         assert '--wait' in args and '--no-build' in args
@@ -696,6 +703,19 @@ class Installers(unittest.TestCase):
         self.assertTrue(self.events())
         self.assertTrue(all(event == 'curl' for event in self.events()))
         self.assertFalse((self.base / '.env').exists())
+
+    def test_panel_accepts_reordered_mounts_after_pull(self):
+        self.legacy_panel(mounts_after_pull='reordered')
+        self.panel('2\n')
+        self.assertIn('compose:up', self.events())
+
+    def test_panel_rejects_changed_mount_after_pull(self):
+        original, dotenv = self.legacy_panel(mounts_after_pull='changed')
+        result = self.panel('2\n', ok=False)
+        self.assertIn('拉取镜像期间部署文件已变化', result.stderr)
+        self.assertNotIn('compose:up', self.events())
+        self.assertEqual((self.base / 'docker-compose.yml').read_text(), original)
+        self.assertTrue((self.base / '.env').read_text() == dotenv)
 
     def test_panel_pull_failure_keeps_deployment(self):
         original, dotenv = self.legacy_panel(pull_failure='frontend')
