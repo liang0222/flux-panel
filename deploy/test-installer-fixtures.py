@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCKER = shutil.which('docker')
 FIXTURE_CLI = r'''#!/usr/bin/env python3
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -83,6 +84,13 @@ if command == 'curl':
         if state.get('curl_failure'):
             sys.exit(22)
         url = args[-1]
+        if url.endswith('/PANEL_SHA256SUMS'):
+            assert url.startswith('https://raw.githubusercontent.com/liang0222/flux-panel/refs/tags/agent-')
+            digest = hashlib.sha256(b'fixture archive').hexdigest() if state.get('valid_archive') else '0' * 64
+            lines = [f'{digest}  flux-panel-linux-{arch}.tar.gz' for arch in ('amd64', 'arm64')]
+            lines.append('# revision ' + 'a' * 40)
+            Path(destination).write_text(state.get('checksums', '\n'.join(lines) + '\n'))
+            sys.exit(0)
         if url.endswith('.tar.gz'):
             assert url.startswith('https://github.com/liang0222/flux-panel/releases/download/')
             assert '--proto-redir' in args and '--retry' in args
@@ -191,7 +199,7 @@ if args[:3] == ['image', 'load', '-i']:
     record('image:load')
     sys.exit(1 if state.get('load_failure') else 0)
 if args[:2] == ['image', 'inspect']:
-    print(state.get('platform', 'linux/amd64'), state.get('revision', '5c2bd46600b4459d38c2000d85313c82248e7f39'))
+    print(state.get('platform', 'linux/amd64'), state.get('revision', 'a' * 40))
     sys.exit(0)
 if args[:2] == ['compose', 'version']:
     sys.exit(0)
@@ -701,12 +709,16 @@ class Installers(unittest.TestCase):
         self.assertNotIn('compose:up', self.events())
 
     def panel_with_archive(self, ok=True, **env):
-        # 在测试副本中固定模拟包摘要，生产脚本没有跳过校验的开关。
-        script = self.base / 'archive-installer.sh'
-        digest = hashlib.sha256(b'fixture archive').hexdigest()
-        source = (ROOT / 'panel_install.sh').read_text()
-        script.write_text(re.sub(r'(linux/\w+\) expected=)[a-f0-9]{64}', r'\g<1>' + digest, source))
-        return self.exec_script([str(script)], '2\n', ok, **env)
+        state = json.loads(self.state.read_text())
+        self.set_state(**state, valid_archive=True)
+        return self.panel('2\n', ok, **env)
+
+    def test_panel_rejects_missing_archive_checksum_before_download(self):
+        self.legacy_panel(checksums='# revision ' + 'a' * 40)
+        result = self.panel('2\n', ok=False, FLUX_PANEL_IMAGE_SOURCE='github')
+        self.assertIn('SHA-256', result.stderr)
+        self.assertFalse(any(event.startswith('archive:') for event in self.events()))
+        self.assertNotIn('compose:up', self.events())
 
     def test_panel_pull_falls_back_to_verified_archive(self):
         self.legacy_panel(pull_failure='backend', platform='linux/arm64')

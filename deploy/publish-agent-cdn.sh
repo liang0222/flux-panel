@@ -19,11 +19,19 @@ for arch in amd64 arm64; do
 done
 cp -- "$assets/SHA256SUMS" "$work/SHA256SUMS"
 git rev-parse HEAD > "$work/SOURCE_COMMIT"
+if [[ -f $assets/flux-panel-linux-amd64.tar.gz || -f $assets/flux-panel-linux-arm64.tar.gz ]]; then
+  # The release commit predates the Docker build. Bind both archive digests
+  # to that commit on the same immutable tag as the Agent binaries.
+  (cd "$assets" && sha256sum flux-panel-linux-{amd64,arm64}.tar.gz) > "$work/PANEL_SHA256SUMS"
+  printf '# revision %s\n' "$(cat "$work/SOURCE_COMMIT")" >> "$work/PANEL_SHA256SUMS"
+fi
 
 # Keep binaries on a separate immutable tag with no source-history parent.
 # Reruns must confirm the existing tree, so published assets cannot drift.
 tree=$(
-  for file in gost-amd64.gz gost-arm64.gz SHA256SUMS SOURCE_COMMIT; do
+  files=(gost-amd64.gz gost-arm64.gz SHA256SUMS SOURCE_COMMIT)
+  if [[ -f $work/PANEL_SHA256SUMS ]]; then files+=(PANEL_SHA256SUMS); fi
+  for file in "${files[@]}"; do
     blob=$(git hash-object -w -- "$work/$file")
     printf '100644 blob %s\t%s\n' "$blob" "$file"
   done | git mktree

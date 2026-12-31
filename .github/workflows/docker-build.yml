@@ -169,20 +169,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/download-artifact@v4
         with:
           name: gost-linux-${{ github.sha }}
           path: agent-dist
-      - name: Install the panel and connect a same-host node on Debian
+      - name: Upgrade from the previous installer and connect a same-host node on Debian
+        shell: bash
         run: |
+          git show HEAD^:panel_install.sh > previous-panel.sh
           docker run --rm -i --network host --workdir /panel \
             --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
+            --mount "type=bind,source=$PWD/previous-panel.sh,target=/panel/previous.sh,readonly" \
             --mount "type=bind,source=$PWD/panel_install.sh,target=/panel/install.sh,readonly" \
             --mount "type=bind,source=$PWD/install.sh,target=/panel/agent.sh,readonly" \
             --mount "type=bind,source=$PWD/agent-dist/gost-amd64,target=/panel/gost-amd64,readonly" \
             debian:bookworm-slim bash -e <<'SMOKE'
           if command -v python3 || command -v docker; then exit 1; fi
-          printf "1\n16366\n16365\n" | FLUX_PANEL_PUBLIC=1 bash /panel/install.sh
+          printf "1\n16366\n16365\n" | FLUX_PANEL_PUBLIC=1 bash /panel/previous.sh
+          grep -E '^(JWT_SECRET|INITIAL_ADMIN_PASSWORD)=' .env > /tmp/panel-before.env
+          docker exec springboot-backend sqlite3 /app/data/gost.db 'CREATE TABLE upgrade_sentinel (id INTEGER); INSERT INTO upgrade_sentinel VALUES(25);'
+          printf '2\n' | bash /panel/install.sh
+          grep -E '^(JWT_SECRET|INITIAL_ADMIN_PASSWORD)=' .env | cmp /tmp/panel-before.env -
+          docker exec springboot-backend sqlite3 /app/data/gost.db 'SELECT id FROM upgrade_sentinel;' | grep -qx 25
+          docker exec springboot-backend sqlite3 /app/data/gost.db 'PRAGMA quick_check;' | grep -qx ok
           docker port vite-frontend 80/tcp | grep -qx '0.0.0.0:16366'
           docker port springboot-backend 6365/tcp | grep -qx '127.0.0.1:16365'
           curl -fsS http://127.0.0.1:16366/ >/dev/null
@@ -216,6 +226,10 @@ jobs:
           SMOKE
       - name: Verify a separate node through the public panel address
         run: |
+          for container in springboot-backend vite-frontend; do
+            revision=$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$container")
+            [[ $revision == "$GITHUB_SHA" ]]
+          done
           docker exec springboot-backend sqlite3 /app/data/gost.db \
             "INSERT INTO node (name,secret,server_ip,port,created_time,status)
              VALUES ('smoke-external','ci-external-fixture','192.0.2.1','18081',0,0)"
@@ -393,6 +407,61 @@ jobs:
         with:
           name: gost-linux-${{ github.sha }}
           path: agent-dist
+      - name: Prepare release assets and verify Docker archives
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$VERSION" --json tagName --jq '.tagName' >/dev/null; then
+            gh release create "$VERSION" --verify-tag --prerelease --draft \
+              --title "Flux Panel ${VERSION}" \
+              --notes "Linux amd64 / arm64。升级前请备份 SQLite 和面板配置。[安装与升级说明](https://github.com/$GH_REPO/blob/$VERSION/README.md)"
+          fi
+          release=$(gh release view "$VERSION" --json databaseId,isDraft,isPrerelease)
+          jq -e '.isPrerelease and (.databaseId > 0)' <<< "$release" >/dev/null
+          release_id=$(jq -r '.databaseId' <<< "$release")
+          is_draft=$(jq -r '.isDraft' <<< "$release")
+          asset_endpoint="repos/$GH_REPO/releases/$release_id/assets"
+          assets=$(gh api --paginate --slurp "$asset_endpoint")
+          images=("ahmadplayz721/flux-panel-backend:$VERSION" "ahmadplayz721/flux-panel-frontend:$VERSION")
+          for arch in amd64 arm64; do
+            name="flux-panel-linux-$arch.tar.gz"
+            archive="agent-dist/$name"
+            # Reuse verified release assets on retries. Docker exports can differ byte-for-byte.
+            if jq -e --arg name "$name" 'any(.[][]; .name == $name and .state == "uploaded")' <<< "$assets" >/dev/null; then
+              gh release download "$VERSION" --pattern "$name" --dir agent-dist
+            else
+              for image in "${images[@]}"; do
+                docker pull --platform "linux/$arch" "$image"
+              done
+              docker image save "${images[@]}" | gzip -n -4 > "$archive"
+              docker image rm "${images[@]}"
+            fi
+            docker image load -i "$archive"
+            for image in "${images[@]}"; do
+              actual=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
+              [[ $actual == "linux/$arch $GITHUB_SHA" ]]
+            done
+            docker image rm "${images[@]}"
+          done
+          files=(gost-amd64 gost-arm64 SHA256SUMS flux-panel-linux-amd64.tar.gz flux-panel-linux-arm64.tar.gz)
+          for asset in "${files[@]}"; do
+            if [[ $is_draft == true ]] && ! jq -e --arg name "$asset" \
+                'any(.[][]; .name == $name)' <<< "$assets" >/dev/null; then
+              gh release upload "$VERSION" "agent-dist/$asset"
+            fi
+          done
+          assets=$(gh api --paginate --slurp "$asset_endpoint")
+          for asset in "${files[@]}"; do
+            digest=$(sha256sum "agent-dist/$asset" | cut -d' ' -f1)
+            if ! jq -e --arg name "$asset" --arg digest "sha256:$digest" \
+                'any(.[][]; .name == $name and .state == "uploaded" and .digest == $digest)' <<< "$assets" >/dev/null; then
+              echo "Missing or mismatched release asset: $asset" >&2
+              exit 1
+            fi
+          done
       - name: Publish compressed Agent files for jsDelivr
         env:
           GH_TOKEN: ${{ github.token }}
@@ -416,40 +485,14 @@ jobs:
             done
             [[ $ready == 1 ]] || { echo "No verified CDN asset for $arch" >&2; exit 1; }
           done
-      - name: Create prerelease and confirm the published asset digests
+      - name: Publish verified prerelease
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ github.ref_name }}
         run: |
-          if ! gh release view "$VERSION" --json tagName --jq '.tagName' >/dev/null; then
-            gh release create "$VERSION" --verify-tag --prerelease --draft \
-              --title "Flux Panel ${VERSION}" \
-              --notes 'Linux amd64/arm64. Upgrade the panel and verify it before upgrading the nodes.'
-          fi
-          release=$(gh release view "$VERSION" --json databaseId,isDraft,isPrerelease)
-          jq -e '.isPrerelease and (.databaseId > 0)' <<< "$release" >/dev/null
-          release_id=$(jq -r '.databaseId' <<< "$release")
-          is_draft=$(jq -r '.isDraft' <<< "$release")
-          asset_endpoint="repos/$GH_REPO/releases/$release_id/assets"
-          assets=$(gh api --paginate --slurp "$asset_endpoint")
-          for asset in gost-amd64 gost-arm64 SHA256SUMS; do
-            if [[ $is_draft == true ]] && ! jq -e --arg name "$asset" \
-                'any(.[][]; .name == $name)' <<< "$assets" >/dev/null; then
-              gh release upload "$VERSION" "agent-dist/$asset"
-            fi
-          done
-          assets=$(gh api --paginate --slurp "$asset_endpoint")
-          for asset in gost-amd64 gost-arm64 SHA256SUMS; do
-            digest=$(sha256sum "agent-dist/$asset" | cut -d' ' -f1)
-            if ! jq -e --arg name "$asset" --arg digest "sha256:$digest" \
-                'any(.[][]; .name == $name and .state == "uploaded" and .digest == $digest)' <<< "$assets" >/dev/null; then
-              echo "Missing or mismatched release asset: $asset" >&2
-              exit 1
-            fi
-          done
-          if [[ $is_draft == true ]]; then
+          if [[ $(gh release view "$VERSION" --json isDraft -q .isDraft) == true ]]; then
             gh release edit "$VERSION" --draft=false
           fi
           gh release view "$VERSION" --json isDraft,isPrerelease | jq -e '.isPrerelease and (.isDraft | not)'

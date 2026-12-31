@@ -19,10 +19,10 @@ fi
 # 在面板自己的 Compose 目录运行，使用 Compose v2/v5、Python 3 和 OpenSSL。
 # 优先使用邻接模板；内置同版本模板允许单文件分发。所有来源均校验固定摘要。
 COMPOSE_REPO=liang0222/flux-panel
-COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r24}
+COMPOSE_REF=${FLUX_COMPOSE_REF:-refs/tags/2.0.7-beta-r25}
 PANEL_HEALTH_TIMEOUT=${FLUX_PANEL_HEALTH_TIMEOUT:-270}
 PANEL_IMAGE_SOURCE=${FLUX_PANEL_IMAGE_SOURCE:-auto}
-PANEL_ARCHIVE_VERSION=2.0.7-beta-r24
+PANEL_ARCHIVE_VERSION=2.0.7-beta-r25
 
 panel_error() { echo "❌ $*" >&2; return 1; }
 
@@ -249,7 +249,7 @@ sys.stdout.write(text)
 ' "$variant" <<'FLUX_COMPOSE_TEMPLATE'
 services:
   backend:
-    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r24}
+    image: ${FLUX_BACKEND_IMAGE:-ahmadplayz721/flux-panel-backend:2.0.7-beta-r25}
     # SQLite 统计任务只允许单实例；同一数据卷不得再挂载给其他后端。
     scale: 1
     container_name: springboot-backend
@@ -290,7 +290,7 @@ services:
       start_period: 60s
 
   frontend:
-    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r24}
+    image: ${FLUX_FRONTEND_IMAGE:-ahmadplayz721/flux-panel-frontend:2.0.7-beta-r25}
     container_name: vite-frontend
     restart: unless-stopped
     ports:
@@ -330,9 +330,9 @@ FLUX_COMPOSE_TEMPLATE
 panel_download_compose() {
   local file="$1" variant="$2" name="docker-compose-$2.yml" expected actual url mirror script_dir compose_ref_path
   if [[ $variant == v4 ]]; then
-    expected=${FLUX_COMPOSE_SHA256_V4:-631a6810647ab3221e77770d70a7930c3a4c2c3801334c40f62bc953037b8968}
+    expected=${FLUX_COMPOSE_SHA256_V4:-1c6fa1b2917cb5761154db801b3e83bda757b429f50ee1e953c7b15e4a7175c2}
   else
-    expected=${FLUX_COMPOSE_SHA256_V6:-cc9a203ade818088a2eeb9f9102b3ac6ca51ec63db1ff62f924de138f13752dc}
+    expected=${FLUX_COMPOSE_SHA256_V6:-b2b9bc91d71354518ea8402013cc7ba726d313f8fa74caa44c843d9a37377474}
   fi
   [[ $expected =~ ^[0-9a-f]{64}$ && $COMPOSE_REF =~ ^[A-Za-z0-9._/-]+$ ]] ||
     { panel_error 'Compose ref 或 SHA-256 无效。'; return 1; }
@@ -597,16 +597,27 @@ panel_image_error() {
   echo "⚠️ $2失败：$reason。" >&2
 }
 
+# 镜像在版本标签创建后才构建，校验清单随节点包发布在独立版本标签上。
+panel_archive_checksums() {
+  curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 45 \
+    --retry 2 --max-filesize 1024 -o "$1" \
+    "https://raw.githubusercontent.com/$COMPOSE_REPO/refs/tags/agent-$PANEL_ARCHIVE_VERSION/PANEL_SHA256SUMS" 2>/dev/null
+}
+
 panel_load_release_images() {
-  local work="$1" platform arch expected url archive="$1/images.tar.gz" status role info
+  local work="$1" platform arch expected revision url archive="$1/images.tar.gz" status role info
   platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}' 2>/dev/null) ||
     { panel_error '无法识别 Docker 服务端架构。'; return 1; }
   case $platform in
-    linux/amd64) expected=97f84282c7b33a9206f718c750ec7a9c8c561c70c1b6e04cbd5d77eeeace845e ;;
-    linux/arm64) expected=0d4e170b3189e7f5f814635ca9a1a628a7e028c65cd7ab577bc7098b6e5b3774 ;;
+    linux/amd64|linux/arm64) arch=${platform#linux/} ;;
     *) panel_error 'GitHub 面板镜像包仅支持 Linux amd64 和 arm64。'; return 1 ;;
   esac
-  arch=${platform#linux/}
+  panel_archive_checksums "$work/PANEL_SHA256SUMS" ||
+    { panel_error 'GitHub 镜像包 SHA-256 清单下载失败。'; return 1; }
+  expected=$(awk -v file="flux-panel-linux-$arch.tar.gz" '$2 == file {print $1}' "$work/PANEL_SHA256SUMS")
+  revision=$(awk '$1 == "#" && $2 == "revision" {print $3}' "$work/PANEL_SHA256SUMS")
+  [[ $expected =~ ^[a-f0-9]{64}$ && $revision =~ ^[a-f0-9]{40}$ ]] ||
+    { panel_error 'GitHub 镜像包 SHA-256 清单格式错误。'; return 1; }
   url="https://github.com/$COMPOSE_REPO/releases/download/$PANEL_ARCHIVE_VERSION/flux-panel-linux-$arch.tar.gz"
   echo "⬇️ 正在从 GitHub 下载面板镜像包 $PANEL_ARCHIVE_VERSION ($arch)。"
   status=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 600 \
@@ -620,7 +631,7 @@ panel_load_release_images() {
   for role in backend frontend; do
     info=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}' \
       "ahmadplayz721/flux-panel-$role:$PANEL_ARCHIVE_VERSION" 2>/dev/null) &&
-      [[ $info == "$platform 5c2bd46600b4459d38c2000d85313c82248e7f39" ]] ||
+      [[ $info == "$platform $revision" ]] ||
       { panel_error "$role 镜像导入后平台或版本校验失败。"; return 1; }
   done
 }
